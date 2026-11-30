@@ -1858,3 +1858,131 @@ NEW_GATE=NO.
 NEW_LAB=NO.
 NEW_R4=NO.
 ONE_INTEGRATED_RELEASE=PRESERVED.
+
+
+---
+
+## 2026-11-30 — Cierre productivo e inventario documental Compras R1
+
+ACTION=BBTI_COMPRAS_DUPLICATE_NAVIGATION_UX_R1.
+
+Esta adenda actualiza el estado institucional del inventario
+focal del 27/11/2026 sin modificar su contenido histórico.
+
+### Identidades funcionales acreditadas
+
+SOURCE baseline:
+`3437e945a187c7a8dab98a2f549093b0a70a4448`.
+
+Rama funcional:
+`fix/compras-duplicate-navigation-ux-r1`.
+
+SOURCE funcional integrado y publicado:
+`4812d81bb004a7c8754bb054dd1209844a0a5ab0`.
+
+Árbol técnico congelado:
+`f43e648c691691fcec3f8cd097cfe447d0c14ba4`.
+
+Árbol final SOURCE:
+`582815db2d1330057c1a259e6e89658b6636cd48`.
+
+Enterprise baseline:
+`c5263d962339173a0073c5d0d1ad6b970e910b69`.
+
+Enterprise constructor publicado:
+`3ebdbe2610d7d7d02c0eadf2c77aedcc0c7c5b31`.
+
+Árbol final Enterprise:
+`22e3e1389087e8d4c660e1ecd9a2e085c6c25942`.
+
+Equivalencia técnica SOURCE/Enterprise: 19/19 PASS.
+
+Se preservan los 14 archivos técnicos modificados
+y los 5 archivos técnicos nuevos del inventario anterior.
+
+### Release integrado productivo
+
+GHCR run: 46063953642.
+GHCR_BUILD=SUCCESS.
+COMPONENTS=ALL.
+IMAGES=4/4.
+PLATFORM=linux/amd64.
+
+EC2 release:
+`integrated-46063953642-3ebdbe26-r1`.
+
+G1=CLOSED_PASS.
+G2=CLOSED_PASS.
+G3=CLOSED_PASS.
+G4.1=CLOSED_PASS.
+G4.2=CLOSED_PASS.
+G4.3=CLOSED_PASS.
+G4.4=CLOSED_PASS.
+G4.5=CLOSED_PASS_WITH_OBSERVATIONS.
+
+PO_ACCEPTANCE=APPROVED_WITH_OBSERVATIONS.
+PO_ACCEPTANCE_DATE=2026-11-30.
+PRODUCTION_RELEASE=OPERATIONAL.
+
+### Alcance del cierre G4.6
+
+Cierre exclusivamente documental autorizado por PO.
+
+Rutas autorizadas:
+
+- `docs/31-governance/RELEASE_MANIFEST.md`
+- `docs/31-governance/BRANCH_INVENTORY.md`
+
+Adendas exclusivamente aditivas.
+Sin modificación de los 19 archivos técnicos.
+Sin cambios en código, dependencias, migraciones,
+workflows, Compose ni configuración productiva.
+
+SOURCE documental se publica primero.
+Enterprise incorpora el cierre preservando su historia propia.
+EC2 sincroniza posteriormente el checkout documental.
+
+No se reconstruyen imágenes ni se recrean contenedores
+por estas adendas exclusivamente documentales.
+
+Las identidades finales de los commits documentales
+y la sincronización EC2 se acreditarán mediante
+recibos Git externos de G4.6.
+
+### Continuidad y observaciones
+
+OBS-01 a OBS-05: DEFERRED_BY_PO.
+OBS-06: PENDING_SEPARATE_EVALUATION.
+
+Reconciliación histórica carga_segura R2/NAS:
+DEFERRED_BY_PO.
+
+Cambio efectivo de fecha de emisión productiva:
+NOT_EXECUTED.
+
+No se autorizan intervenciones sobre TEMP 351,
+reserva 10 ni registros históricos mediante este cierre.
+
+El detalle de las pruebas, evidencias, digests,
+aceptación PO y observaciones consta en la adenda
+del 30/11/2026 de RELEASE_MANIFEST.md.
+
+### Frontera institucional
+
+G4.6=IN_PROGRESS.
+
+DOCUMENTATION_ONLY=YES.
+FUNCTIONAL_CODE_CHANGES=NO.
+GHCR_REBUILD=NO.
+CONTAINER_RECREATION=NO.
+NEW_MIGRATIONS=NO.
+DATABASE_WRITE=NO.
+STORAGE_WRITE=NO.
+CODEX_REQUIRED=NO.
+NEW_GATE=NO.
+NEW_LAB=NO.
+NEW_R4=NO.
+ONE_INTEGRATED_RELEASE=PRESERVED.
+
+Actualización incremental Bibliotecario R3:
+pendiente del cierre institucional acreditado.

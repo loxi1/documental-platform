@@ -3413,3 +3413,370 @@ No nueva campaña de validación ni intervención Codex.
 
 Continuidad: recibo G3 a MSE 3.0 para aceptación técnica
 y posterior solicitud institucional G4.
+
+
+## Cierre productivo Compras duplicate navigation UX R1 — 2026-11-30
+
+ACTION=BBTI_COMPRAS_DUPLICATE_NAVIGATION_UX_R1.
+
+MODE=NORMAL.
+GOVERNANCE=R1.
+MAX_GATES=4.
+NO_NEW_GATES=YES.
+ONE_INTEGRATED_RELEASE=PRESERVED.
+
+Esta adenda acredita el estado posterior al despliegue
+y prevalece sobre los estados pendientes de las adendas
+anteriores correspondientes a este requerimiento.
+
+Se preserva íntegramente la historia institucional previa.
+
+### Identidades funcionales y promoción
+
+SOURCE funcional publicado:
+`4812d81bb004a7c8754bb054dd1209844a0a5ab0`.
+
+Árbol final SOURCE:
+`582815db2d1330057c1a259e6e89658b6636cd48`.
+
+Enterprise constructor:
+`3ebdbe2610d7d7d02c0eadf2c77aedcc0c7c5b31`.
+
+Árbol final Enterprise:
+`22e3e1389087e8d4c660e1ecd9a2e085c6c25942`.
+
+Equivalencia técnica SOURCE/Enterprise: 19/19 PASS.
+
+GHCR run: 46063953642.
+Resultado: SUCCESS.
+Componentes integrados: 4/4.
+Arquitectura: linux/amd64.
+
+Workflow:
+https://github.com/BBTI-SAC/documental-platform-bbti-prod/actions/runs/46063953642
+
+Ejecución manual desde GitHub Actions, rama main,
+components=all, constructor Enterprise acreditado.
+
+La ejecución mediante gh CLI encontró HTTP 404.
+La ejecución manual institucional completó el workflow.
+No se acredita una causa definitiva del HTTP 404.
+
+### Imágenes productivas acreditadas
+
+Namespace:
+`ghcr.io/bbti-sac/documental-platform-bbti-prod`.
+
+api-gateway:
+- Index: sha256:01128ff99d6c662bc3543b66f4fab71f32d6fb47a8cbbc3c39057e699d583477
+- linux/amd64: sha256:af61640677df29072b27107057e9b91f73fb95d4e262b58d0d00a8d03d4dde15
+
+ms-auth:
+- Index: sha256:5f096f9d3fe779437612102e0e7226db8abd49c7e825b4abfceb4e1403f4c7a5
+- linux/amd64: sha256:8ae76826d65adeba3460b68bac79fd927443c7771873a12d9d6bd983bd8e4e33
+
+ms-documentos:
+- Index: sha256:ec746760c9b9da041fc09dec34fe934d51e1db322df681a9491282ec638f1dfc
+- linux/amd64: sha256:4dac923cd28674bf72cde819d9e6e100d5e7ab9a0a38901e58f6e4b67c8d2671
+
+web-admin:
+- Index: sha256:af6606093a830c69276b821f9921adf4118dd063c43ca6cd8a58bf1d6a0db079
+- linux/amd64: sha256:36be5b7faad813768f0f59134cb368451af9621a54b8b8ec46c0874928392686
+
+### Despliegue EC2
+
+Release:
+`/home/ubuntu/releases/documental-platform-bbti/integrated-46063953642-3ebdbe26-r1`.
+
+Release precedente:
+`/home/ubuntu/releases/documental-platform-bbti/integrated-45901981158-a9ad9d40-r1`.
+
+G4.1=PASS.
+G4.2=PASS.
+G4.3=PASS.
+G4.4=PASS.
+
+Preparación y recreación integrada: PASS.
+Identidades objetivo: 4/4.
+Health checks API: PASS.
+Web: HTTP 200.
+Configuración efectiva preservada: PASS.
+Traefik y NATS no recreados.
+OCR, APISPERU y VPN NAS preservados.
+Sin nuevas migraciones.
+
+Raíz NAS productiva:
+`PLATAFORMA_DOCUMENTAL`.
+
+Ruta:
+`/volume1/GESTION-DOCUMENTARIA/PLATAFORMA_DOCUMENTAL`.
+
+Política permanente DELETE contable preservada.
+Política DELETE CSV independiente preservada.
+No se deduce la configuración efectiva a partir
+del nombre histórico de un archivo override.
+
+### Aceptación funcional productiva
+
+Fecha de aceptación PO: 2026-11-30.
+PO_ACCEPTANCE=APPROVED_WITH_OBSERVATIONS.
+
+| Prueba | Resultado |
+| --- | --- |
+| A. Duplicidad por hash en misma OC | CLOSED_PASS |
+| B. Navegación hacia OC realmente vinculada | CLOSED_PASS |
+| C. Recuperación TEMP existente | PASS_WITH_OBSERVATIONS |
+| D. Duplicidad por identidad documental | FAIL_PARTIAL_DEFERRED_BY_PO |
+| E. Edición OC confirmada | CLOSED_PASS_PO_ACCEPTED |
+| F. Edición factura confirmada | CLOSED_PASS_PO_ACCEPTED |
+| G. Conservación de referencias documentales | CLOSED_PASS |
+| H. Visor NAS productivo | CLOSED_PASS |
+
+#### Testigos A y B
+
+BBTI, expediente 121, OC 008979.
+Documento principal 492.
+Factura F004-004194, documento 493, archivo 485.
+
+Detección por hash exacto y navegación al principal
+realmente vinculado: PASS.
+
+SHA256 archivo 485:
+`3111ce35182638221c98032ee02ca6baabd94bf7c565f0d1c0a47b3244cd875a`.
+
+Tamaño acreditado: 124928 bytes.
+
+Prevalidación A:
+`d5db4026-c88b-4fb5-8429-22e2f6563524`.
+
+Prevalidación B:
+`09f73c5b-b15e-466e-9d8b-6aa59f98339c`.
+
+Respuesta de prevalidación: persistido=false.
+No se acredita mediante esta respuesta una auditoría
+global independiente de ausencia de nuevas operaciones.
+
+#### Testigos C y D
+
+TEMP 351 recuperado en su contexto original.
+OCR persistido recuperado sin nueva carga acreditada.
+Factura F004-004194 con hash binario distinto del original.
+
+SHA256 TEMP 351:
+`65c683ee0c452538824378576bb1de2133841e68778b2a800fde4f5770ef873b`.
+
+Tamaño: 138697 bytes.
+
+La confirmación encontró duplicidad por identidad documental.
+No se generó un segundo documento definitivo confirmado.
+
+Request de confirmación:
+`09b9f8b1-9554-4116-94e4-56778d028a61`.
+
+Resultado HTTP 500.
+Error de dominio identificado:
+DOCUMENTO_DUPLICADO_EN_EXPEDIENTE.
+
+Se observó reserva y copia definitiva R2 anteriores
+al rechazo transaccional de la identidad documental.
+
+Reserva archivado: 10.
+UUID: 67295433-d79e-8b42-afef-c58e80e384d3.
+
+TEMP key:
+`documentos/tmp/4/351`.
+
+Destino reservado:
+`documentos/2026/11/BBTI/OC_008979__FACTURA_F004-004194_20614327201.pdf`.
+
+Al 30/11/2026 se acreditó TEMP vencido, todavía almacenado,
+sin documento ni archivo definitivo asociados.
+La reserva permanece sin confirmación.
+HEAD acreditó presencia del TEMP y de la copia reservada.
+
+No se ejecutó DELETE, reparación SQL ni nuevo intento.
+El PO autorizó diferir su tratamiento.
+
+No se concluye que el sistema carezca globalmente
+de mecanismos de limpieza o recuperación.
+
+#### Testigos E, F y G
+
+OC:
+- Documento 492.
+- Archivo 484.
+- OCR 480.
+- TEMP original 329.
+- Clave BBTI|OC|008979.
+- Fecha 2026-11-04.
+- Cotización MGO-160799.
+- Request 38f6c0a9-4455-4de4-a32d-eb5eb5b93f61.
+
+Factura:
+- Documento 493.
+- Archivo 485.
+- OCR 481.
+- TEMP original 330.
+- Clave BBTI|FACTURA|20614327201|F004|004194.
+- Fecha 2026-11-10.
+- Documento base 492.
+- Request a286887b-b5a2-4a03-bd83-3a509d356ce5.
+
+Ambos endpoints de edición respondieron success=true.
+PostgreSQL acreditó las fechas de actualización
+correspondientes a ambas operaciones.
+
+Se conservaron documentos, claves, archivos, versiones,
+periodos, cargas originales y referencias R2.
+
+Ambos archivos permanecen en versión 1 actual.
+
+SHA256 registrado archivo 484:
+`1fc2f2755fb1e04599d110a4d5bc73327612ff73123010efae006788dd347295`.
+
+SHA256 registrado archivo 485:
+`3111ce35182638221c98032ee02ca6baabd94bf7c565f0d1c0a47b3244cd875a`.
+
+El PO aceptó guardar los valores existentes.
+No se introdujeron modificaciones artificiales.
+La cotización es opcional y no integra la clave documental.
+
+Cambio efectivo de fecha de emisión en producción:
+NOT_EXECUTED.
+
+No se acredita una nueva comprobación física GET/SHA256
+posterior a las operaciones de edición.
+
+#### Testigo H
+
+Empresa BBTEC, OC 003211.
+
+OC:
+- Documento 511.
+- Archivo 503.
+- Archivado 6.
+- NAS VERIFICADO.
+- R2 NO_COMPROBADO.
+- Trabajo REINTENTABLE.
+- Request 50673d94-63ae-4868-8c3a-f08836629abd.
+
+Factura F001-7164:
+- Documento 512.
+- Archivo 504.
+- Archivado 7.
+- NAS VERIFICADO.
+- R2 ELIMINADO_ACREDITADO.
+- Trabajo COMPLETADO.
+- Request 62bc410d-69a4-44bc-941b-b760120db5bd.
+
+Ambos endpoints resolvieron storageProvider=nas.
+Ambos PDF se visualizaron correctamente según PO.
+
+La factura 504 acredita continuidad del visor NAS
+después del DELETE R2 registrado institucionalmente.
+
+Para la OC 503, el PO observó ausencia del objeto
+desde Cloudflare R2. No equivale a acreditación
+institucional del DELETE ni sustituye HEAD exacto.
+
+No se realizó una nueva comprobación SHA256 física
+independiente del NAS durante esta prueba focal.
+
+### Observaciones de continuidad
+
+OBS-01: falta de prevalidación por identidad documental
+posterior al OCR en el flujo TEMP examinado.
+
+OBS-02: RUC reconocido por OCR no reflejado en el
+formulario recuperado. Mantener validación humana.
+No ampliar ingeniería OCR sin autorización.
+
+OBS-03: error de duplicidad documental expuesto como HTTP 500.
+
+OBS-04: reserva y copia R2 anteriores al rechazo
+determinista por duplicidad documental.
+Preservar recuperación transitoria y concurrencia
+en cualquier solución futura.
+
+OBS-05: reconciliación pendiente TEMP 351 y reserva 10.
+
+OBS-01 a OBS-05: DEFERRED_BY_PO.
+
+OBS-06: ausencia visual R2 de archivo 503 frente a
+estado NO_COMPROBADO/REINTENTABLE.
+PENDING_SEPARATE_EVALUATION.
+No se declara resuelta ni automáticamente diferida.
+
+Reconciliación histórica carga_segura R2/NAS:
+DEFERRED_BY_PO, fuera del cierre funcional actual.
+
+No intervenir registros históricos ni cambiar estados
+para obtener un PASS artificial.
+
+### Evidencias externas
+
+Expediente:
+`/home/loxi1/bbti-evidence/compras-duplicate-navigation-ux-r1/`.
+
+G2 reporte final SHA256:
+`f5895bd16b115ac666582de4f3642d4984791c58fcbbdae188071f79e7c9f688`.
+
+G3 reporte 02 SHA256:
+`94f7d0b0ae23962c95117b93d3d8227ca12d24b9b2f450cd505fa11eea1b7bfc`.
+
+G4 reporte 01 SHA256:
+`2cbccf6449d51f2bb9b22395d8c892d67187863056c42651949597fce1fba628`.
+
+G4 reporte 03 SHA256:
+`c4336e99c84956eab38f46706597791924e50d72ea6147a050e2530c026aecd8`.
+
+GHCR digests JSON SHA256:
+`9a71ac6cd0f4b5f8db20eaecd532131a0f2487ca8e352b26d0d0a80973970234`.
+
+G4 reporte 04 SHA256:
+`0605b80c2e6869d56fdf5ae8a09b4d036c696c912f6d075b886cb30be7eb4b60`.
+
+G4 reporte 05 SHA256:
+`848658677434175a6cddef2084fdc37475a24a8df718c6d4d6411d3be87cd3f0`.
+
+Runtime identities after SHA256:
+`8b8c15616df5a6ac57bb3b919b3bcb7b5784cddeca8686796d951928cd395daa`.
+
+### Dictamen y frontera documental
+
+G1=CLOSED_PASS.
+G2=CLOSED_PASS.
+G3=CLOSED_PASS.
+G4.4=CLOSED_PASS.
+G4.5=CLOSED_PASS_WITH_OBSERVATIONS.
+
+PRODUCTION_RELEASE=OPERATIONAL.
+PO_ACCEPTANCE=APPROVED_WITH_OBSERVATIONS.
+ROLLBACK_REQUIRED=NO.
+
+G4.6=IN_PROGRESS.
+
+El PO autorizó el cierre documental el 30/11/2026.
+
+Esta adenda no acredita por sí misma su publicación,
+la promoción documental Enterprise ni la sincronización EC2.
+
+Las identidades documentales posteriores se acreditarán
+mediante recibos Git externos.
+
+DOCUMENTATION_ONLY=YES.
+GHCR_REBUILD=NO.
+CONTAINER_RECREATION=NO.
+NEW_MIGRATIONS=NO.
+DATABASE_WRITE=NO.
+STORAGE_WRITE=NO.
+NEW_LAB=NO.
+CODEX_REQUIRED=NO.
+NEW_GATE=NO.
+NEW_R4=NO.
+
+Continuidad institucional:
+SOURCE documental -> Enterprise documental -> EC2.
+
+Cierre final mediante recibo G4.6, informe MSE 3.0,
+MSE Actual y actualización incremental Bibliotecario R3.
