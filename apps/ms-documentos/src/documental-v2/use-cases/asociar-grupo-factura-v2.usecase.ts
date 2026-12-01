@@ -208,7 +208,7 @@ export class AsociarGrupoFacturaV2UseCase {
     );
     const facturaDocumentoId = normalizarId(input.facturaDocumentoId, 'facturaDocumentoId');
 
-    const principal = await this.principales.buscarPorId(documentoOperativoPrincipalId, executor);
+    const principal = await this.principales.buscarPorId(documentoOperativoPrincipalId, executor, true);
     if (!principal) {
       throw new NotFoundException(
         crearError(

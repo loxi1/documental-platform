@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { isAxiosError } from "axios";
 import type {
   Documento,
   DocumentosListadoResponse,
@@ -167,6 +168,17 @@ export async function actualizarDocumentoManual(
   documentoId: number | string,
   payload: ActualizarDocumentoManualPayload,
 ) {
-  const { data } = await api.patch(`/documentos/${documentoId}/editar`, payload);
-  return unwrap(data);
+  try {
+    const { data } = await api.patch(`/documentos/${documentoId}/editar`, payload);
+    return unwrap(data);
+  } catch (error) {
+    // Keep the HTTP status/domain code on the original error, while the editor
+    // displays the domain message instead of Axios' generic HTTP 409 message.
+    if (isAxiosError(error)) {
+      const body = error.response?.data;
+      const message = body?.error?.message ?? body?.message;
+      if (typeof message === "string" && message.trim()) error.message = message;
+    }
+    throw error;
+  }
 }

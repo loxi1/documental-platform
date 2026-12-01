@@ -5,6 +5,7 @@ import type { SqlExecutor } from './sql-executor';
 type JsonRecord = Record<string, unknown>;
 
 type AccionAuditoriaV2 =
+  | 'CORREGIR_PROVEEDOR_OC_OS'
   | 'ASOCIAR_ARCHIVO_INICIAL_OP'
   | 'EDITAR_OP'
   | 'MATERIALIZAR_CONTEXTO_OPERATIVO'
@@ -129,8 +130,8 @@ export class AuditoriaOperativaV2Repository {
         ${String(input.entidadId)},
         ${input.accion},
         ${input.descripcion},
-        ${input.antes ? JSON.stringify(input.antes) : null}::jsonb,
-        ${JSON.stringify(despues)}::jsonb
+        ${input.antes ? JSON.stringify(input.antes) : null}::text::jsonb,
+        ${JSON.stringify(despues)}::text::jsonb
       )
     `;
   }

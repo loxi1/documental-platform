@@ -59,7 +59,12 @@ export class DocumentoOperativoPrincipalRepository {
     return rows[0] as unknown as DocumentoOperativoPrincipalRow;
   }
 
-  async buscarPorId(id: number, executor: SqlExecutor = sql): Promise<DocumentoOperativoPrincipalRow | null> {
+  async buscarPorId(id: number, executor: SqlExecutor = sql, bloquearProveedor = false): Promise<DocumentoOperativoPrincipalRow | null> {
+    // Used only inside invoice association's transaction. Shares the correction barrier.
+    if (bloquearProveedor) await executor`
+      SELECT id FROM documentos.documentos_operativos_principales
+      WHERE id = ${id}::bigint FOR UPDATE
+    `;
     const rows = await executor`
       SELECT
         id,

@@ -6,6 +6,12 @@ import { ExpedientesRepository } from '../expedientes/expedientes.repository';
 import { ConflictException, Injectable, Optional } from '@nestjs/common';
 import { sql } from '@documental/database';
 import type { SqlExecutor } from '../documental-v2/sql-executor';
+import { AuditoriaOperativaV2Repository } from '../documental-v2/auditoria-operativa-v2.repository';
+
+export type CorreccionComercialScope = {
+  actorId: number; workspaceId: number; empresa: string; clienteDestinoId: number;
+  requestId?: string | null;
+};
 
 export type DocumentosFilters = {
   cliente?: string;
@@ -2019,6 +2025,7 @@ export class DocumentosRepository {
       origen?: string;
     },
     usuarioId?: number,
+    scope?: CorreccionComercialScope,
   ) {
     return sql.begin(async (tx) => {
       const currentRows = await tx`
@@ -2124,6 +2131,79 @@ export class DocumentosRepository {
         tipoDocumental,
         clienteAbreviatura,
       };
+
+      // The canonical principal is locked before reading dependencies. Invoice association
+      // takes the same lock, so it cannot validate a provider while this correction commits.
+      let principalComercial: any = null;
+      let proveedorComercial: any = null;
+      if (esCorreccionPostConfirmacion && ['OC', 'OS'].includes(String(current.tipo_documental))) {
+        if (!scope || ![scope.actorId, scope.workspaceId, scope.clienteDestinoId].every(v => Number.isSafeInteger(v) && v > 0)
+          || scope.actorId !== usuarioId || scope.empresa !== current.cliente_abreviatura
+          || clienteAbreviatura !== current.cliente_abreviatura || tipoDocumental !== current.tipo_documental) {
+          this.throwDomainError('CORRECCION_COMERCIAL_NO_AUTORIZADA', 'La corrección no pertenece al contexto autorizado');
+        }
+        const principales = await tx`
+          SELECT p.*, c.empresa_codigo, c.cliente_destino_id, c.expediente_v1_id,
+                 c.estado AS contenedor_estado, c.tipo_contexto AS contenedor_tipo
+          FROM documentos.documentos_operativos_principales p
+          JOIN documentos.contenedores_operativos c ON c.id = p.contenedor_operativo_id
+          WHERE p.documento_id = ${id}::bigint
+          FOR UPDATE OF p, c
+        `;
+        if (principales.length !== 1) {
+          this.throwDomainError('CORRECCION_COMERCIAL_CONTEXTO_INVALIDO', 'No se pudo resolver un único principal operativo para la OC/OS');
+        }
+        principalComercial = principales[0];
+        const p = principalComercial;
+        const relaciones = await tx`
+          SELECT e.id FROM documentos.expedientes e
+          JOIN documentos.expediente_documentos ed ON ed.expediente_id = e.id
+          WHERE ed.documento_id = ${id}::bigint AND ed.es_principal = true
+            AND e.id = ${p.expediente_v1_id}::bigint
+            AND e.empresa_codigo = ${scope!.empresa}::text
+            AND e.cliente_destino_id = ${scope!.clienteDestinoId}::bigint
+          FOR SHARE OF e, ed
+        `;
+        if (p.estado !== 'activo' || !p.es_principal_activo || p.tipo_principal !== tipoDocumental
+          || p.contenedor_estado !== 'activo' || p.contenedor_tipo !== 'expediente_v1' || p.empresa_codigo !== scope!.empresa
+          || Number(p.cliente_destino_id) !== scope!.clienteDestinoId || relaciones.length !== 1) {
+          this.throwDomainError('CORRECCION_COMERCIAL_CONTEXTO_INVALIDO', 'La OC/OS no tiene un contexto operativo activo y autorizado');
+        }
+        const rucs = ['rucEmisor', 'rucProveedor', 'ruc'].filter(k => metadataInput[k] != null)
+          .map(k => String(metadataInput[k]).trim());
+        if (new Set(rucs).size > 1) {
+          this.throwDomainError('CORRECCION_COMERCIAL_PROVEEDOR_INVALIDO', 'Los RUC enviados son contradictorios');
+        }
+        const ruc = rucs[0] ?? String(current.ruc_emisor ?? '').trim();
+        const proveedores = await tx`
+          SELECT id, ruc, razon_social FROM core.proveedores WHERE ruc = ${ruc}::text FOR SHARE
+        `;
+        if (!/^\d{11}$/.test(ruc) || proveedores.length !== 1 || !proveedores[0].razon_social) {
+          this.throwDomainError('CORRECCION_COMERCIAL_PROVEEDOR_INVALIDO', 'Seleccione un proveedor del catálogo institucional');
+        }
+        proveedorComercial = proveedores[0];
+        Object.assign(metadataNueva, { rucEmisor: ruc, rucProveedor: ruc, ruc,
+          proveedor: proveedorComercial.razon_social, proveedorNombre: proveedorComercial.razon_social,
+          razonSocial: proveedorComercial.razon_social, razonSocialEmisor: proveedorComercial.razon_social });
+        // Preserve invoice/provider compatibility across V2 and canonical legacy relations.
+        // No financial snapshot, dependent provider, guide or NI is rewritten.
+        const incompatibles = await tx`
+          SELECT f.id FROM documentos.documentos f
+          WHERE f.tipo_documental = 'FACTURA' AND f.estado <> 'anulado'
+            AND (EXISTS (SELECT 1 FROM documentos.grupos_factura g
+                 WHERE g.documento_operativo_principal_id = ${p.id}::bigint
+                   AND g.factura_documento_id = f.id AND g.estado <> 'anulado')
+              OR EXISTS (SELECT 1 FROM documentos.documento_relaciones r
+                 WHERE (r.documento_origen_id = ${id}::bigint AND r.documento_destino_id = f.id)
+                    OR (r.documento_destino_id = ${id}::bigint AND r.documento_origen_id = f.id)))
+            AND NULLIF(btrim(f.ruc_emisor), '') IS DISTINCT FROM ${ruc}::text
+          FOR SHARE OF f
+        `;
+        if (incompatibles.length) {
+          this.throwDomainError('CORRECCION_COMERCIAL_FACTURAS_INCOMPATIBLES',
+            'El proveedor solicitado no coincide con las facturas vinculadas. Revise sus dependencias antes de corregir la OC/OS');
+        }
+      }
 
       if (esCorreccionPostConfirmacion) {
         // Preserve own-property absence and explicit null; correction audit fields remain editable.
@@ -2251,6 +2331,14 @@ export class DocumentosRepository {
         claveNueva: claveDocumental ?? null,
         before,
         after,
+        ...(scope ? { requestId: scope.requestId ?? null, workspaceId: scope.workspaceId } : {}),
+        ...(principalComercial ? { coherenciaComercial: {
+          principalId: Number(principalComercial.id),
+          before: { proveedorId: principalComercial.proveedor_id, ruc: principalComercial.ruc_proveedor,
+            razonSocial: principalComercial.razon_social_proveedor },
+          after: { proveedorId: Number(proveedorComercial.id), ruc: proveedorComercial.ruc,
+            razonSocial: proveedorComercial.razon_social },
+        } } : {}),
       };
 
       const metadataFinal = {
@@ -2289,11 +2377,31 @@ export class DocumentosRepository {
           ruc_emisor = NULLIF(${rucEmisor ?? ""}::text, ''),
           fecha_emision = NULLIF(${fechaEmision ?? ""}::text, '')::date,
           monto_total = NULLIF(${montoTotal ?? ""}::text, '')::numeric,
-          metadata = ${JSON.stringify(metadataFinal)}::jsonb,
+          metadata = ${JSON.stringify(metadataFinal)}::text::jsonb,
           actualizado_en = now()
         WHERE id = ${id}::integer
         RETURNING *
       `;
+
+      if (principalComercial && (Number(principalComercial.proveedor_id) !== Number(proveedorComercial.id)
+        || principalComercial.ruc_proveedor !== proveedorComercial.ruc
+        || principalComercial.razon_social_proveedor !== proveedorComercial.razon_social)) {
+        await tx`
+          UPDATE documentos.documentos_operativos_principales
+          SET proveedor_id = ${proveedorComercial.id}::integer,
+              ruc_proveedor = ${proveedorComercial.ruc}::text,
+              razon_social_proveedor = ${proveedorComercial.razon_social}::text,
+              actualizado_por = ${usuarioId!}::bigint, actualizado_en = now()
+          WHERE id = ${principalComercial.id}::bigint
+        `;
+        await new AuditoriaOperativaV2Repository().registrarEdicion({
+          accion: 'CORREGIR_PROVEEDOR_OC_OS', entidad: 'documento_operativo_principal',
+          entidadId: principalComercial.id, descripcion: 'Corrección comercial atómica OC/OS V1/V2',
+          empresaCodigo: scope!.empresa,
+          usuario: { id: usuarioId, workspaceId: scope!.workspaceId, empresaCodigo: scope!.empresa, requestId: scope!.requestId },
+          antes: auditItem.coherenciaComercial!.before, despues: auditItem.coherenciaComercial!.after,
+        }, tx);
+      }
 
       if (tipoDocumental === 'FACTURA') {
         await tx`
@@ -2335,8 +2443,8 @@ export class DocumentosRepository {
                 'tipoDocumental', ${tipoDocumental}::text,
                 'tipoPropuesto', ${tipoDocumental}::text,
                 'claveDocumental', ${claveDocumental}::text,
-                'metadata', ${JSON.stringify(metadataNueva)}::jsonb,
-                'correccionDocumento', ${JSON.stringify(auditItem)}::jsonb
+                'metadata', ${JSON.stringify(metadataNueva)}::text::jsonb,
+                'correccionDocumento', ${JSON.stringify(auditItem)}::text::jsonb
               ),
             validado_por = COALESCE(${usuarioId ?? null}::integer, validado_por),
             validado_en = now()
@@ -2355,8 +2463,8 @@ export class DocumentosRepository {
                 'tipoDocumental', ${tipoDocumental}::text,
                 'tipoPropuesto', ${tipoDocumental}::text,
                 'claveDocumental', ${claveDocumental}::text,
-                'metadata', ${JSON.stringify(metadataNueva)}::jsonb,
-                'edicionManual', ${JSON.stringify(auditItem)}::jsonb
+                'metadata', ${JSON.stringify(metadataNueva)}::text::jsonb,
+                'edicionManual', ${JSON.stringify(auditItem)}::text::jsonb
               )
           WHERE documento_id = ${id}::integer
             AND estado IN (

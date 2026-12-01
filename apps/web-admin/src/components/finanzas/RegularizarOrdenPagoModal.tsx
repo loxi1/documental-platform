@@ -949,7 +949,14 @@ export function RegularizarOrdenPagoModal({
     });
   }
 
+  const identidadFiscalCompleta = (data: { serie: string; numero: string; rucEmisor: string }) =>
+    /^[A-Z0-9]+(?:[-_][A-Z0-9]+)*$/.test(data.serie.trim()) && data.serie.trim().length <= 80 &&
+    /^\d{1,30}$/.test(data.numero.trim()) && /^\d{11}$/.test(data.rucEmisor.trim());
+  const datosFiscales = tipoSeleccionado === "FACTURA" ? factura : reciboHonorario;
+  const identidadFiscalInvalida = Boolean(datosFiscales.rucEmisor.trim()) && !identidadFiscalCompleta(datosFiscales);
+
   const facturaCompleta =
+    identidadFiscalCompleta(factura) &&
     Boolean(factura.serie.trim()) &&
     Boolean(factura.numero.trim()) &&
     Boolean(factura.fechaEmision.trim()) &&
@@ -964,6 +971,7 @@ export function RegularizarOrdenPagoModal({
     !confirmando;
 
   const reciboHonorarioCompleto =
+    identidadFiscalCompleta(reciboHonorario) &&
     Boolean(reciboHonorario.serie.trim()) &&
     Boolean(reciboHonorario.numero.trim()) &&
     Boolean(reciboHonorario.fechaEmision.trim()) &&
@@ -1316,6 +1324,11 @@ export function RegularizarOrdenPagoModal({
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
                   Datos del documento regularizador
                 </p>
+                {identidadFiscalInvalida ? (
+                  <p role="alert" className="mt-2 text-sm text-amber-700">
+                    Revisa el RUC de 11 dígitos, la serie alfanumérica y el número del documento antes de confirmar.
+                  </p>
+                ) : null}
 
                 {tempUnavailable ? (
                   <p role="alert" className="mt-3 text-sm text-amber-700">{ocrMessage}</p>

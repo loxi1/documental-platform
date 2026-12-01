@@ -216,6 +216,24 @@ describe('R28-P4-P6 RECIBO_HONORARIO TEMP materialization service', () => {
   }
 
 
+  it.each(['1042685765', '123', ''])('rechaza RUC incompatible %s antes de reservar o promover; TEMP corregible', async ruc => {
+    const x=setup();
+    await expect(x.service.materializar(50,'invalid-fiscal',actor,{...metadataHumana,rucEmisor:ruc,rucProveedor:ruc}))
+      .rejects.toMatchObject({response:{code:'REGULARIZADOR_OP_IDENTIDAD_FISCAL_INVALIDA'}});
+    expect(x.temps.locked).not.toHaveBeenCalled();
+    expect(x.repository.reserve).not.toHaveBeenCalled();
+    expect(x.tmp.promote).not.toHaveBeenCalled();
+    expect(x.row.documento_id).toBeNull();
+  });
+
+  it('no silencia bloqueo semántico ni crea documento/copia definitiva', async()=>{
+    const x=setup();
+    const archive={habilitado:()=>true,prepararRegularizador:jest.fn(async()=>({destination:x.destination,reserva:null,bloqueo:'COLISION_NOMENCLATURA_REQUIERE_REGLA'}))};
+    const service=new ReciboHonorarioTempMaterializationService(x.repository,x.temps,x.tmp,archive as any);
+    await expect(service.materializar(50,'blocked-name',actor,metadataHumana)).rejects.toMatchObject({response:{code:'REGULARIZADOR_OP_PREPARACION_BLOQUEADA'}});
+    expect(x.repository.reserve).not.toHaveBeenCalled();expect(x.tmp.promote).not.toHaveBeenCalled();
+  });
+
   it('OP emitida en septiembre y TEMP cargado en noviembre conserva septiembre', async () => {
     const x = setup();
 

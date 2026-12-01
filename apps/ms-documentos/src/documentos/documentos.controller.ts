@@ -449,6 +449,8 @@ export class DocumentosController {
       origen?: string;
     },
     @Headers('x-user-id') userId?: string,
+    @Headers('authorization') authorization?: string,
+    @Headers('x-request-id') requestId?: string,
   ) {
     const usuarioId = Number(userId ?? NaN);
 
@@ -456,6 +458,8 @@ export class DocumentosController {
       id,
       body,
       Number.isFinite(usuarioId) && usuarioId > 0 ? usuarioId : undefined,
+      authorization,
+      requestId,
     );
   }
 

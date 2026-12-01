@@ -20,6 +20,7 @@ import { GrupoFacturaRepository } from '../documental-v2/grupo-factura.repositor
 import {
   DocumentosFilters,
   DocumentosRepository,
+  type CorreccionComercialScope,
 } from './documentos.repository';
 import { limpiarCamposLegacyOcr as normalizarCamposLegacyOcr } from './ocr-metadata-normalizer';
 
@@ -1090,12 +1091,29 @@ export class DocumentosService {
       origen?: string;
     },
     usuarioId?: number,
+    authorization?: string,
+    requestId?: string,
   ) {
     try {
+      let scope: CorreccionComercialScope | undefined;
+      if (authorization) {
+        if (!authorization.startsWith('Bearer ')) throw new UnauthorizedException('Token requerido');
+        const auth: any = await firstValueFrom(this.nats.send(NatsSubjects.AuthValidateToken,
+          { token: authorization.slice(7).trim() }).pipe(timeout(10000)));
+        if (!auth?.valid) throw new UnauthorizedException('Token inválido');
+        const payload = auth.payload;
+        if (!['documentos.editar', 'documentos.validar'].some(action => payload?.permisos?.actions?.includes(action)))
+          throw new ForbiddenException('No tiene permiso para corregir documentos');
+        scope = { actorId: Number(payload?.sub), workspaceId: Number(payload?.workspaceId),
+          empresa: String(payload?.empresa ?? payload?.empresaCodigo ?? '').trim().toUpperCase(),
+          clienteDestinoId: Number(payload?.clienteDestinoId), requestId };
+        usuarioId = scope.actorId;
+      }
       const actualizado = await this.repo.actualizarDocumentoManual(
         id,
         input,
         usuarioId,
+        scope,
       );
 
       if (!actualizado) {
@@ -1128,6 +1146,13 @@ export class DocumentosService {
         message: String(error?.message ?? 'No se pudo corregir el documento'),
         details: error?.details ?? null,
       };
+
+      if (code === 'CORRECCION_COMERCIAL_NO_AUTORIZADA') throw new ForbiddenException(payload);
+      if (code.startsWith('CORRECCION_COMERCIAL_') || ['40001', '40P01'].includes(code)) {
+        throw new ConflictException(['40001', '40P01'].includes(code)
+          ? { code: 'CORRECCION_COMERCIAL_CONCURRENCIA', message: 'El contexto cambió durante la corrección; actualice antes de reintentar.' }
+          : payload);
+      }
 
       if (code === 'DOCUMENTO_DUPLICADO') {
         throw new ConflictException(payload);

@@ -125,10 +125,21 @@ describe('AsociarGrupoFacturaV2UseCase', () => {
 
     const result = await ejecutar();
 
+    expect(principales.buscarPorId).toHaveBeenCalledWith(3, tx, true);
     expect(result.idempotente).toBe(false);
     expect(result.workspaceDebeRefrescar).toBe(true);
     expect(gruposFactura.crear).toHaveBeenCalledTimes(1);
     expect(auditoria.registrarCreacion).toHaveBeenCalledTimes(1);
+  });
+
+  it('conserva el rechazo de proveedor incompatible sin crear grupo ni snapshot', async () => {
+    documentos.buscarPorId.mockResolvedValue({ ...facturaBase, estado: 'confirmado', rucEmisor: '20999999999' });
+    await expect(ejecutar()).rejects.toMatchObject({ status: 409,
+      response: { code: 'FACTURA_PROVEEDOR_NO_COINCIDE_CON_PRINCIPAL' } });
+    expect(principales.buscarPorId).toHaveBeenCalledWith(3, tx, true);
+    expect(gruposFactura.crear).not.toHaveBeenCalled();
+    expect(obligacionesSnapshot.crear).not.toHaveBeenCalled();
+    expect(auditoria.registrarCreacion).not.toHaveBeenCalled();
   });
 
   it('rechaza Factura pendiente_ocr con FACTURA_NO_CONFIRMADA', async () => {

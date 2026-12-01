@@ -189,3 +189,16 @@ test('persisted TEMP survives OCR timeout; manual confirmation is enabled and la
  assert.equal(accepts(generation.current-1,24,'FACTURA','327'),false,'obsolete generation rejected');
  assert.equal(factura.numero,'MANUAL-9');
 });
+
+test('Factura/RH: identidad fiscal del modal rechaza RUC10 y permite corregir sin cambiar TEMP',()=>{
+ const tree=ts.createSourceFile('modal.tsx',modal,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let expression;
+ function visit(n){if(ts.isVariableDeclaration(n)&&n.name.getText(tree)==='identidadFiscalCompleta')expression=n.initializer.getText(tree);ts.forEachChild(n,visit);}visit(tree);assert.ok(expression);
+ const valid=load('const fiscal='+expression,'fiscal');
+ const data={serie:'E002',numero:'33',rucEmisor:'1042685765'};
+ assert.equal(valid(data),false);assert.equal(valid({...data,rucEmisor:'20100041953'}),true);
+ assert.equal(valid({...data,rucEmisor:'20100041953',serie:'../E002'}),false);
+ assert.equal(valid({...data,rucEmisor:'20100041953',numero:'ABC'}),false);
+ assert.ok(modal.includes('identidadFiscalCompleta(factura) &&'));
+ assert.ok(modal.includes('identidadFiscalCompleta(reciboHonorario) &&'));
+ assert.ok(modal.includes('Revisa el RUC de 11 dígitos'));
+});

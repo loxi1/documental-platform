@@ -59,7 +59,7 @@ describe.each([
   const promote=()=>new Repository().createOrReuseDocumentAndFileWithExecutor(tx,row,901,'identity',key,actor);
   const regularize=()=>service.execute({grupoFacturaId:157,documentoId:901,usuario:{id:5,...actor}});
   return {promote,regularize,events,nas,assoc,tx,getFile:()=>file,state:()=>({associated,regularized}),
-   fail:()=>{fail=true},invalid:()=>{opValid=false},bound:()=>{bound=true}};
+   withoutArchive:()=>{delete row.metadata.archivadoReserva;},fail:()=>{fail=true},invalid:()=>{opValid=false},bound:()=>{bound=true}};
  }
  it.each([6,null])('propaga expediente %s de OP, confirma y publica postcommit exacto; replay sin duplicados',async exp=>{
   const h=fixture(exp);await h.promote();expect(h.getFile().expediente_id).toBe(exp);
@@ -67,6 +67,12 @@ describe.each([
   expect(await h.regularize()).toMatchObject({estadoRegularizacion:'REGULARIZADO',idempotente:false});
   expect(h.events).toEqual(['reserva-confirmada','commit','nas']);
   expect(await h.regularize()).toMatchObject({idempotente:true});expect(h.assoc.execute).toHaveBeenCalledTimes(1);expect(h.nas).toHaveBeenCalledTimes(1);
+ });
+ it.each([6,null])('sin reserva NAS conserva expediente %s y NULL legítimo, sin inventar contexto',async exp=>{
+  const h=fixture(exp);h.withoutArchive();await h.promote();
+  expect(h.getFile().expediente_id).toBe(exp);
+  expect(h.getFile().metadata.archivadoReserva).toBeUndefined();
+  expect(h.getFile().metadata.archivadoNuevo).toBeUndefined();
  });
  it('fallo de confirmación revierte asociación y snapshot, sin postcommit',async()=>{
   const h=fixture();await h.promote();h.fail();await expect(h.regularize()).rejects.toThrow('ARCHIVADO_CONFIRMACION_NO_ACREDITADA');

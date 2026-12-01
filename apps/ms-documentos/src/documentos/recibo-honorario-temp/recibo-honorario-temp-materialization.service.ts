@@ -1,3 +1,4 @@
+import { identidadFiscalDocumentalCompleta } from '../identidad-documental';
 import { ArchivadoDocumentalService } from '../archivado/archivado-documental.service';
 import { randomUUID } from 'node:crypto';
 import {
@@ -61,6 +62,11 @@ export class ReciboHonorarioTempMaterializationService {
       throw new ConflictException(
         'RECIBO_HONORARIO_TEMP_METADATA_REQUIRED',
       );
+    }
+
+    if (!identidadFiscalDocumentalCompleta(humanValidatedData)) {
+      throw new ConflictException({ code: 'REGULARIZADOR_OP_IDENTIDAD_FISCAL_INVALIDA',
+        message: 'Revise el RUC de 11 dígitos, la serie alfanumérica y el número del documento.' });
     }
 
     const identity = key.trim().toLowerCase();
@@ -134,6 +140,8 @@ export class ReciboHonorarioTempMaterializationService {
           if(!row.metadata?.destinoReservado && this.archivado?.habilitado()){
             archive=await this.archivado.prepararRegularizador(tx,row,regularizacionOp.ordenPagoId,
               'RECIBO_HONORARIO',humanValidatedData,destination,repositoryActor,identity);
+            if (archive.bloqueo) throw new ConflictException({ code: 'REGULARIZADOR_OP_PREPARACION_BLOQUEADA',
+              message: 'No se pudo preparar el destino documental: ' + archive.bloqueo });
             destination=archive.destination;
             if(archive.reserva)row.metadata={...row.metadata,archivadoReserva:archive.reserva};
           }

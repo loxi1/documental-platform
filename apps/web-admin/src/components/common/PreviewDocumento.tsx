@@ -80,7 +80,7 @@ export function PreviewDocumento({ archivoId, title = "Vista previa del document
         <iframe title={title} src={preview.signedUrl} className="h-[70vh] w-full bg-slate-100" />
       ) : (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={preview.signedUrl} alt={preview.filename} className="max-h-[70vh] w-full object-contain bg-slate-100" />
+        <img src={preview.signedUrl} crossOrigin={preview.storageProvider === "nas" ? "anonymous" : undefined} alt={preview.filename} className="max-h-[70vh] w-full object-contain bg-slate-100" />
       )}
     </section>
   );

@@ -1,7 +1,7 @@
 import { obtenerExpedienteOpPersistido } from '../orden-pago/orden-pago-fecha-emision';
 import { findDuplicateDocumentOrigin } from '../tmp/duplicate-document-origin';
 import { ConflictException, Injectable } from '@nestjs/common';
-import { buildClaveDocumental } from '../identidad-documental';
+import { buildClaveDocumental, identidadFiscalDocumentalCompleta } from '../identidad-documental';
 import type {
   TmpConnection,
   TmpRow,
@@ -257,6 +257,11 @@ export class FacturaTempMaterializationRepository {
           metadata.tipoPersonaProveedor = catalogo.tipo_persona;
         }
       }
+    }
+
+    if (!identidadFiscalDocumentalCompleta(metadata)) {
+      throw new ConflictException({ code: 'REGULARIZADOR_OP_IDENTIDAD_FISCAL_INVALIDA',
+        message: 'Revise el RUC de 11 dígitos, la serie alfanumérica y el número del documento.' });
     }
 
     const faltantes: string[] = [];
@@ -517,10 +522,9 @@ export class FacturaTempMaterializationRepository {
       );
     }
 
-    // Archive reservation already binds the institutional OP expedition. Persist the same context.
-    const expedienteId=row.metadata?.archivadoReserva
-      ? await obtenerExpedienteOpPersistido(tx,Number(row.metadata?.regularizacionOp?.ordenPagoId),actor)
-      : null;
+    // Documentary context belongs to the canonical OP, independently of archive eligibility.
+    const expedienteId=await obtenerExpedienteOpPersistido(
+      tx,Number(row.metadata?.regularizacionOp?.ordenPagoId),actor);
     const [existing] = await tx`
       SELECT *
       FROM documentos.documentos_archivos
@@ -533,7 +537,7 @@ export class FacturaTempMaterializationRepository {
     if (existing) {
       if (
         Number(existing.documento_id) !== documentoId ||
-        (row.metadata?.archivadoReserva && (existing.expediente_id==null?null:Number(existing.expediente_id))!==expedienteId) ||
+        ((existing.expediente_id==null?null:Number(existing.expediente_id))!==expedienteId) ||
         existing.storage_key !== destination ||
         existing.hash_sha256 !== row.hash_sha256 ||
         existing.storage_bucket !== row.storage_bucket ||

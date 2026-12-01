@@ -1,3 +1,4 @@
+import { identidadFiscalDocumentalCompleta } from '../identidad-documental';
 import type { PeriodoDocumentalR2 } from '../periodo-documental-r2.fecha';
 
 export type SolicitudNombreArchivado = {
@@ -70,7 +71,7 @@ export function resolverNombreArchivado(s: SolicitudNombreArchivado): ResultadoN
         : s.tipo === 'GUIA_REMISION' && ['OC','OS'].includes(p.tipo) ? 'GUIA'
         : s.tipo === 'RECIBO_HONORARIO' && p.tipo === 'OP' ? 'RH' : null;
       if (!etiqueta) return bloqueado('VARIANTE_SIN_REGLA_APROBADA');
-      if (!segmento(s.serie) || !numero(s.numero) || !/^\d{11}$/.test(s.ruc ?? '')) {
+      if (!segmento(s.serie) || !numero(s.numero) || !identidadFiscalDocumentalCompleta({ serie: s.serie, numero: s.numero, ruc: s.ruc })) {
         return bloqueado('IDENTIDAD_DOCUMENTAL_INCOMPLETA');
       }
       nombre = `${principal}__${etiqueta}_${s.serie}-${s.numero}_${s.ruc}.pdf`;
