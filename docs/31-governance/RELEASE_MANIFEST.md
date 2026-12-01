@@ -3780,3 +3780,373 @@ SOURCE documental -> Enterprise documental -> EC2.
 
 Cierre final mediante recibo G4.6, informe MSE 3.0,
 MSE Actual y actualización incremental Bibliotecario R3.
+
+---
+
+## 2026-12-01 — Consolidacion integral post-MVP SOURCE G3
+
+ACTION=BBTI_POST_MVP_INTEGRAL_G3_EXECUTION_R1
+
+Autoridad:
+BBTI_POST_MVP_INTEGRAL_G2_FINAL_ACCEPTANCE_R1.
+
+Mandato MSE Actual / MSE 3.0 y ratificacion expresa PO
+del 01/12/2026.
+
+MODE=NORMAL.
+GOVERNANCE=R1.
+MAX_GATES=4.
+ONE_INTEGRATED_RELEASE=YES.
+
+### Identidades SOURCE
+
+Repositorio canonico:
+`/home/loxi1/projects/apps/documental-platform`.
+
+Rama focal:
+`feat/post-mvp-schema-cleanup-r1`.
+
+Baseline:
+`16d5737a7049dd6de25fb3f2df439134bf942022`.
+
+Commit estructural:
+`858978450e8343608a9da4c10ac76bda39d5ba92`.
+
+Commit funcional:
+`79ee156a1ceaac102c9a5f32a4160aaf317f8f84`.
+
+Arbol funcional:
+`13dd0834d6f8065d30848730e39eaff786d226f2`.
+
+Incremento tecnico:
+28 archivos, 1313 inserciones y 27 eliminaciones.
+
+Composicion:
+2 archivos estructurales y 26 funcionales/de pruebas.
+
+Checkpoint SOURCE 28/28 byte-identical.
+Checkpoint staged funcional 26/26 byte-identical.
+Custodia G2 reportada: 47/47 hashes.
+
+Los commits diferenciados constituyen un unico
+incremento integrado, no releases independientes.
+
+### Incremento estructural SQL0029
+
+Migracion:
+`0029_retiro_tablas_documentales_historicas.sql`.
+
+SHA256:
+`be0134dedae1d07e88a31484f29c6001eeb351d271ef033383da105e05408bc5`.
+
+Retirada de nueve tablas historicas del esquema documentos:
+
+- cierres_contables
+- documentos_origenes
+- documentos_guia_remision
+- documentos_nota_ingreso
+- documentos_oc
+- documentos_os
+- documentos_otro
+- documentos_pago_detraccion
+- documentos_pago_transferencia
+
+Preservacion de 29 tablas documentales protegidas.
+
+Se preservan las cuatro tablas legacy activas:
+asientos_documentales, asientos_documentos,
+grupos_documentales y grupo_documentos.
+
+API Grupos preservada.
+Exclusividad documental financiera preservada.
+Contratos y familias de bloqueo financiero preservados.
+
+SQL0029 incorpora precondiciones estrictas,
+bloqueos deterministas, comprobaciones de dependencias
+y retiro mediante DROP RESTRICT.
+
+No se modifican migraciones historicas ni baseline.
+
+Manifest institucional pnpm: 17/17 PASS.
+Dieciseis entradas anteriores: BYTE_IDENTICAL.
+Runner institucional: UNCHANGED.
+
+SQL0029=CLOSED_PASS.
+SQL0029_REOPEN=NO.
+
+### Validacion estructural acreditada
+
+Matriz PostgreSQL 18 y 16 satisfactoria.
+
+Cobertura de precondiciones negativas, dependencias,
+concurrencia, rollback, recuperacion e idempotencia.
+
+Regresiones offline: 116/116 PASS.
+
+Se preservan las cinco observaciones estructurales
+aceptadas en el expediente SQL0029:
+
+- Diferencia de tablas auth en instalacion fresh.
+- Diferencia de secuencia de ejecucion fresh PG18/PG16.
+- Maestros como prerrequisitos del instalador.
+- Recuperacion aislada no equivalente a restore PROD.
+- Pruebas offline no equivalentes a aceptacion PO.
+
+No se repite la matriz cerrada.
+
+### Estado migraciones DEV
+
+Destino acreditado:
+172.29.0.2:5432.
+Base: gestion_documental_g2_prodclone_20261028.
+
+Ejecucion institucional DEV del 30/11/2026:
+SQL0029 aplicada mediante runner pnpm.
+
+Retiro exacto de tablas: PASS.
+Identidades protegidas: PASS.
+Ledger 17/17: PASS.
+Idempotencia: PASS.
+
+Durante G3 se verifico nuevamente el manifest
+mediante pnpm, con resultado 17/17 PASS.
+
+La consulta G3 de status con el rol ordinario
+bbti_lab3005_app devolvio permission denied
+sobre schema_migrations.
+
+No se modificaron permisos ni configuracion.
+No se repitio la migracion.
+
+Se recupero el recibo institucional original
+runner-status-after.txt, con las 17 migraciones
+en estado applied.
+
+Este recibo acredita el estado historico DEV;
+no constituye una nueva consulta autenticada
+satisfactoria del ledger durante G3.
+
+### Incremento funcional integrado
+
+Coherencia comercial OC/OS V1/V2:
+
+- Correccion atomica de identidad comercial.
+- Validacion de proveedor y relaciones existentes.
+- Preservacion de contexto y permisos.
+- Proteccion de concurrencia con asociacion Factura.
+- Auditoria coherente dentro de la transaccion.
+- Correccion de serializacion JSONB.
+- Conservacion del error de dominio recuperable.
+
+Regularizadores Factura y Recibo por Honorarios OP:
+
+- Validacion fiscal coherente con nomenclatura.
+- Expediente canonico independiente de reserva NAS.
+- Preservacion de NULL legitimo.
+- Recuperacion TEMP sin duplicar carga.
+- Conservacion de relaciones y obligaciones financieras.
+
+Archivado documental:
+
+- Nomenclatura definitiva institucional.
+- Periodo canonico del documento correspondiente.
+- Preservacion de ruta y nombre R2 hacia NAS.
+- Verificacion de identidad, tamano y SHA256.
+- DELETE R2 condicionado a acreditacion NAS.
+- Comprobacion posterior HEAD.
+
+Visor compartido:
+
+- Correccion focal CORS para imagenes NAS.
+- Conservacion de visor PDF y rutas R2.
+- Conservacion de capacidad firmada y autorizacion.
+- Sin nuevo visor ni cambios globales de seguridad.
+
+Gateway incorpora exclusivamente una prueba focal.
+Auth no presenta cambios.
+No se modifican dependencias ni configuracion runtime.
+
+### Validacion funcional PO
+
+Fecha: 01/12/2026.
+
+COMPRAS=PASS_PO.
+ALMACEN=PASS_PO.
+FINANZAS=PASS_PO.
+CONTABILIDAD=PASS_PO.
+
+TEMP440 recuperado y aceptado por PO.
+Regularizacion RH OP aceptada.
+Visor PNG NAS aceptado.
+Contabilidad validada incluyendo visualizacion.
+
+La aceptacion global no sustituye la cobertura
+fisica individual de cada variante documental.
+
+### Validacion tecnica y fisica
+
+PostgreSQL real OC/OS: 10/10 PASS.
+Regresiones JSONB: 29/29 PASS.
+Auditoria: 16/16 PASS.
+Campanas OP: 41/41 y 36/36 PASS.
+
+No sumar resultados superpuestos como casos unicos.
+
+Catalogo OP: 23/24 conceptos acreditados fisicamente,
+incluyendo PLAME mediante evidencia separada.
+
+36 archivos fisicos unicos acreditados mediante
+lectura SMB independiente, tamano, SHA256,
+visor HTTP200 y HEAD404 posterior.
+
+Los 36 archivos no representan 36 conceptos.
+
+Se preserva el resultado original de la campana
+de catalogo: FAIL, 22 PASS, 1 FAIL y 5 SKIPPED.
+
+Regresiones focales Web y visor compartido: PASS.
+Typechecks: PASS.
+Diff-check: PASS.
+
+### Compilaciones finales
+
+MS_DOCUMENTOS_FINAL_BUILD=PASS.
+MS_DOCUMENTOS_PORT_3002=LISTEN.
+
+WEB_FINAL_BUILD=PASS.
+WEB_TYPESCRIPT=PASS.
+WEB_STATIC_PAGES=22/22.
+NEXT_CACHE_CLEANUP=PASS.
+
+WEB_DEV_RESTORED=PASS.
+WEB_PORT=3005.
+WEB_HTTP=200.
+WEB_COMPRAS_NAVIGATION_HTTP=200.
+
+Auth y Gateway no requieren build DEV adicional
+por ausencia de cambios funcionales runtime.
+
+La futura publicacion GHCR sera integral 4/4.
+
+### Observaciones y disposicion definitiva PO
+
+Observaciones propias de este incremento.
+No sustituyen observaciones de releases anteriores.
+
+OBS01 — RENDICION:
+NOT_ACCREDITED.
+Sin beneficiario institucional elegible configurado.
+DEFERRED_BY_PO.
+
+OBS02 — Alias y versiones OP:
+Cobertura fisica individual incompleta para alias
+de transferencia/detraccion y versiones OP.
+DEFERRED_BY_PO.
+
+OBS03 — NULL legitimo:
+Cobertura offline acreditada.
+Sin testigo fisico elegible acreditado.
+ACCEPTED_WITH_LIMITATIONS.
+
+OBS04 — Custodia:
+Preservar testigos y residuos controlados.
+Conservar antecedente de limpieza automatica
+de testigos propios de suite PostgreSQL.
+ACCEPTED.
+No repetir limpieza automatica.
+
+OBS05 — Instrumentacion:
+Preservar intentos fallidos Jest VM modules
+y DI de auditoria.
+ACCEPTED.
+
+Ratificacion expresa PO: 01/12/2026.
+
+ORIGINAL_TEST_RESULTS=PRESERVED.
+No convertir FAIL o NOT_ACCREDITED en PASS.
+
+### Evidencias externas
+
+SQL0029:
+`/home/loxi1/bbti-evidence/post-mvp-schema-cleanup-r1/g2/2026-11-30/`.
+
+Ejecucion DEV:
+`/home/loxi1/bbti-evidence/post-mvp-schema-cleanup-r1/g2/2026-11-30/dev-execution-0029-20261130T231320Z/`.
+
+Coherencia comercial:
+`/home/loxi1/bbti-evidence/oc-os-provider-edit-ancestral-reconciliation-r1/2026-12-01/operational-autonomy-r1/`.
+
+Validacion integral:
+`/home/loxi1/bbti-evidence/op-subtypes-r1/2026-12-01/`.
+
+Conciliacion final:
+`/home/loxi1/bbti-evidence/op-subtypes-r1/2026-12-01/integral-g2-final-reconciliation-r1/REPORT.md`.
+
+Visor PNG/CORS:
+`/home/loxi1/bbti-evidence/op-subtypes-r1/2026-12-01/preview-png-cors-r1/REPORT.md`.
+
+Preservar expedientes, hashes, resultados originales,
+testigos, residuos e intentos fallidos.
+
+No incorporar evidencias externas al arbol Git.
+
+### Continuidad y recuperacion G4
+
+Promocion exclusivamente desde SOURCE main integrado
+y publicado hacia Enterprise main.
+
+GHCR futuro: publicacion integral 4/4 linux/amd64.
+
+SQL0029 PROD pendiente de autorizacion G4.
+Ejecutar exclusivamente desde Enterprise local:
+`/home/loxi1/projects/apps/documental-platform-bbti-prod`.
+
+Usar runner institucional pnpm.
+Nunca ejecutar migracion desde EC2 ni SQL manual.
+
+Acreditar previamente destino productivo, ledger,
+precondiciones, respaldo y recuperacion aplicables.
+
+No asumir que rollback de imagenes revierte SQL0029.
+La recuperacion estructural requiere estrategia
+especifica acreditada antes de ejecutar en PROD.
+
+No intervenir registros historicos ni efectuar
+reconciliacion masiva R2/NAS.
+
+### Dictamen y frontera institucional
+
+G1=CLOSED_PASS_WITH_CONDITIONS.
+G2=CLOSED_PASS_WITH_OBSERVATIONS.
+G2_FINAL_BUILDS=CLOSED_PASS.
+G2_RUNTIME_RESTORE=CLOSED_PASS_REPORTED.
+
+G3_EXECUTION=AUTHORIZED.
+G3_PUBLICATION=AUTHORIZED.
+G3_STRUCTURAL_COMMIT=PASS.
+G3_FUNCTIONAL_COMMIT=PASS.
+
+La identidad documental final, integracion main,
+publicacion y equivalencia remota se acreditaran
+mediante el recibo Git externo de cierre G3.
+
+Esta adenda no acredita anticipadamente
+la publicacion SOURCE ni el cierre G3.
+
+G4_AUTHORIZED=NO.
+ENTERPRISE_PROMOTION=NOT_EXECUTED.
+GHCR_PUBLICATION=NOT_EXECUTED.
+PRODUCTION_MIGRATION=NOT_EXECUTED.
+EC2_DEPLOY=NOT_EXECUTED.
+
+El release productivo anterior permanece operativo
+segun su ultimo cierre institucional acreditado.
+
+NEW_GATE=NO.
+NEW_LAB=NO.
+NEW_WORKTREE=NO.
+NEW_R4=NO.
+ONE_INTEGRATED_RELEASE=PRESERVED.
+
+Bibliotecario R3: actualizacion posterior al cierre
+institucional correspondiente.

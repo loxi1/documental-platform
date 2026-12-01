@@ -1986,3 +1986,173 @@ ONE_INTEGRATED_RELEASE=PRESERVED.
 
 Actualización incremental Bibliotecario R3:
 pendiente del cierre institucional acreditado.
+
+---
+
+## 2026-12-01 — Inventario integrado post-MVP SOURCE G3
+
+ACTION=BBTI_POST_MVP_INTEGRAL_G3_EXECUTION_R1
+
+Adenda incremental. Preserva el historial anterior.
+
+### Identidades SOURCE
+
+Repositorio:
+`/home/loxi1/projects/apps/documental-platform`.
+
+Rama:
+`feat/post-mvp-schema-cleanup-r1`.
+
+Baseline:
+`16d5737a7049dd6de25fb3f2df439134bf942022`.
+
+Commit estructural:
+`858978450e8343608a9da4c10ac76bda39d5ba92`.
+
+Commit funcional:
+`79ee156a1ceaac102c9a5f32a4160aaf317f8f84`.
+
+Arbol funcional:
+`13dd0834d6f8065d30848730e39eaff786d226f2`.
+
+### Inventario tecnico acreditado
+
+Checkpoint G2/G3:
+21 archivos versionados modificados.
+7 archivos nuevos.
+28 archivos totales.
+0 staged inicialmente.
+
+Comparacion SOURCE/checkpoint: 28/28 PASS.
+Custodia G2 reportada: 47/47 hashes.
+
+Commit estructural: 2 archivos.
+Commit funcional: 26 archivos.
+Delta integrado: +1313/-27.
+
+Worktree limpio tras commit funcional.
+
+Inventario por contrato:
+
+- Coherencia comercial OC/OS: 12 archivos.
+- Regularizadores Factura/RH OP: 10 archivos.
+- Recuperacion Web regularizadores: 2 archivos.
+- Visor compartido: 2 archivos.
+- SQL0029 y manifest: 2 archivos.
+
+### Rutas tecnicas exactas
+
+- A `apps/api-gateway/src/documentos/documentos.correccion-comercial.spec.ts`
+- M `apps/ms-documentos/src/documental-v2/auditoria-operativa-v2.repository.ts`
+- M `apps/ms-documentos/src/documental-v2/documento-operativo-principal.repository.ts`
+- M `apps/ms-documentos/src/documental-v2/use-cases/asociar-grupo-factura-v2.usecase.spec.ts`
+- M `apps/ms-documentos/src/documental-v2/use-cases/asociar-grupo-factura-v2.usecase.ts`
+- M `apps/ms-documentos/src/documentos/archivado/archivado-nomenclatura.ts`
+- M `apps/ms-documentos/src/documentos/archivado/archivado-op-regularizadores.integration.spec.ts`
+- A `apps/ms-documentos/src/documentos/archivado/archivado-op-subtypes.dev.integration.spec.ts`
+- M `apps/ms-documentos/src/documentos/documentos.controller.ts`
+- A `apps/ms-documentos/src/documentos/documentos.provider-postgres.integration.spec.ts`
+- A `apps/ms-documentos/src/documentos/documentos.repository.coherencia-comercial.spec.ts`
+- M `apps/ms-documentos/src/documentos/documentos.repository.ts`
+- A `apps/ms-documentos/src/documentos/documentos.service.coherencia-comercial.spec.ts`
+- M `apps/ms-documentos/src/documentos/documentos.service.ts`
+- M `apps/ms-documentos/src/documentos/factura-temp/factura-temp-materialization.repository.ts`
+- M `apps/ms-documentos/src/documentos/factura-temp/factura-temp-materialization.service.spec.ts`
+- M `apps/ms-documentos/src/documentos/factura-temp/factura-temp-materialization.service.ts`
+- M `apps/ms-documentos/src/documentos/identidad-documental.ts`
+- M `apps/ms-documentos/src/documentos/recibo-honorario-temp/recibo-honorario-temp-materialization.repository.ts`
+- M `apps/ms-documentos/src/documentos/recibo-honorario-temp/recibo-honorario-temp-materialization.service.spec.ts`
+- M `apps/ms-documentos/src/documentos/recibo-honorario-temp/recibo-honorario-temp-materialization.service.ts`
+- A `apps/web-admin/src/components/common/PreviewDocumento.test.cjs`
+- M `apps/web-admin/src/components/common/PreviewDocumento.tsx`
+- M `apps/web-admin/src/components/finanzas/RegularizarOrdenPagoModal.temp-recovery.test.cjs`
+- M `apps/web-admin/src/components/finanzas/RegularizarOrdenPagoModal.tsx`
+- M `apps/web-admin/src/services/documentos.ts`
+- A `infra/postgres/migrations/0029_retiro_tablas_documentales_historicas.sql`
+- M `infra/postgres/migrations/manifest.sha256`
+
+### Frontera tecnica
+
+Gateway: una prueba nueva, sin delta runtime.
+Auth: sin cambios.
+Runner institucional: sin modificaciones.
+Manifest: 17/17 PASS.
+Dieciseis entradas historicas: BYTE_IDENTICAL.
+
+SQL0029 SHA256:
+`be0134dedae1d07e88a31484f29c6001eeb351d271ef033383da105e05408bc5`.
+
+SQL0029 DEV: CLOSED_PASS.
+SQL0029 PROD: NOT_EXECUTED.
+
+Sin nuevas dependencias, configuraciones runtime,
+workflows ni Compose.
+
+### Aceptacion y observaciones
+
+COMPRAS=PASS_PO.
+ALMACEN=PASS_PO.
+FINANZAS=PASS_PO.
+CONTABILIDAD=PASS_PO.
+
+MS_DOCUMENTOS_FINAL_BUILD=PASS.
+WEB_FINAL_BUILD=PASS.
+WEB_STATIC_PAGES=22/22.
+DIFF_CHECK=PASS.
+RUNTIME_DEV_RESTORED=PASS_REPORTED.
+
+OBS01=DEFERRED_BY_PO.
+OBS02=DEFERRED_BY_PO.
+OBS03=ACCEPTED_WITH_LIMITATIONS.
+OBS04=ACCEPTED.
+OBS05=ACCEPTED.
+
+Ratificacion PO: 01/12/2026.
+ORIGINAL_TEST_RESULTS=PRESERVED.
+
+Detalle tecnico, limitaciones, evidencias fisicas,
+estado del ledger DEV y recuperacion en la adenda
+correspondiente de RELEASE_MANIFEST.md.
+
+### Consolidacion documental
+
+Rutas autorizadas:
+
+- `docs/31-governance/RELEASE_MANIFEST.md`
+- `docs/31-governance/BRANCH_INVENTORY.md`
+
+Adendas exclusivamente aditivas.
+Sin cambios posteriores al arbol funcional acreditado
+fuera de estas dos rutas documentales.
+
+### Integracion y continuidad
+
+G1=CLOSED_PASS_WITH_CONDITIONS.
+G2=CLOSED_PASS_WITH_OBSERVATIONS.
+
+G3_COMMIT=AUTHORIZED.
+G3_INTEGRATION=AUTHORIZED.
+G3_PUBLICATION=AUTHORIZED.
+
+Integracion trazable prevista mediante fast-forward,
+condicionada a que main conserve el baseline acreditado.
+
+La identidad documental final, ancestry, arbol,
+limpieza y equivalencia remota se acreditaran
+mediante recibo externo de cierre G3.
+
+G4_AUTHORIZED=NO.
+ENTERPRISE_PROMOTION=NOT_EXECUTED.
+GHCR_PUBLICATION=NOT_EXECUTED.
+PRODUCTION_MIGRATION=NOT_EXECUTED.
+EC2_DEPLOY=NOT_EXECUTED.
+
+ONE_INTEGRATED_RELEASE=PRESERVED.
+
+SOURCE main -> Enterprise main -> GHCR -> EC2.
+
+Publicacion GHCR futura integral 4/4.
+
+No generar nueva coleccion R4.
+No involucrar Bibliotecario antes del cierre
+institucional correspondiente.
