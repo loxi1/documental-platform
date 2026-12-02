@@ -131,3 +131,14 @@ La observación siguiente describe exclusivamente el 23/10. La reconciliación e
 Ver [inventario completo](../31-governance/BRANCH_INVENTORY.md). SOURCE main presenta cambios pendientes y divergencia 1/1 frente a origin/main local. No integrar ni promover automáticamente. Las refs remotas son las almacenadas localmente, sin fetch.
 
 Un contrato funcional coherente corresponde a un commit focal verificable, con sus pruebas y evidencia. No imponer un commit por archivo ni agrupar las 45 rutas por conveniencia. La clasificación por hunks y matriz CONTRACT/PATHS/TESTS/DEPENDENCIES/BASE/RISK/PO_AUTHORIZATION es un siguiente expediente de diseño; esta orden no autoriza staging, commits ni reconciliación de historia.
+
+
+## Directriz permanente PO — SOURCE centralizado — 02/12/2026
+
+**VIGENTE. Prevalece sobre procedimientos históricos incompatibles.** SOURCE `main` es la fuente canónica acumulativa del código funcional. El único repositorio ordinario de desarrollo es `/home/loxi1/projects/apps/documental-platform`. Cada requerimiento empieza desde `main` actualizado y crea una rama mediante `git switch -c` en ese mismo repositorio. Se reutilizan pnpm, dependencias, lockfile e infraestructura DEV existentes; tras validación y autorización G3, el incremento vuelve a SOURCE `main`.
+
+Enterprise `/home/loxi1/projects/apps/documental-platform-bbti-prod` recibe únicamente código y SQL ya integrados en SOURCE. No es un segundo proyecto de desarrollo. La promoción productiva sigue SOURCE → Enterprise → GHCR integrado 4/4 → EC2. Las migraciones RDS se ejecutan exclusivamente desde Enterprise local con runner institucional; el orden migración/deploy depende de compatibilidad y autorización, no de una receta fija.
+
+Worktrees por requerimiento, candidatos o repositorios paralelos, LAB adicionales, releases aisladas, builds parciales productivos y parches independientes quedan SUPERADOS_COMO_METODO_ORDINARIO. Tampoco se desarrolla funcionalidad directamente en Enterprise ni se parchea código en EC2. Una excepción requiere justificación y autorización expresa PO. La custodia de worktrees y candidatos históricos se preserva: esta norma no autoriza limpieza, poda ni eliminación.
+
+El término histórico «workspace aislado» describe separación lógica del branch, no exige otro checkout. Procedimiento ordinario: [Git, pnpm y operación SOURCE](../18-runbooks/source-centralizado-procedimiento-2026-12-02.md). No limpiar worktrees ni ramas históricas para aplicar esta directriz.

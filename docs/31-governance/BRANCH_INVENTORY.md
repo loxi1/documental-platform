@@ -2163,3 +2163,8 @@ institucional correspondiente.
 Antes del cierre: SOURCE main limpio en153918d1fff308ca36553e4a2321afa9bd57b904 (funcional79ee156a1ceaac102c9a5f32a4160aaf317f8f84); Enterprise main limpio en d0438e4b98a8903bac7021b78c8fcb0ee79fd5fb, constructor del run46743743160 attempt2/job143007690881. EC2 pasó por FF al constructor y su release integrada, técnico/POPASS.
 
 Cierre autorizado SOURCE→Enterprise→EC2 exclusivamente documental, FF y push normal sin force, staging explícito, sin nueva rama/worktree, build, pull o recreación. No incorporar Finanzas/TEMP/P3/R3 históricos ni cambiar SQL0029/manifest.sha256. Cada repositorio mantiene historia propia. Los SHA documentales finales se registran externamente al publicar; no confundirlos con el constructor. Ver [manifest](RELEASE_MANIFEST.md) y [runbook rector](../18-runbooks/post-mvp-integral-g4-operacion-2026-12-02.md).
+
+
+## Directriz permanente PO — custodia e inicio ordinario — 02/12/2026
+
+SOURCE main acumula todo el código funcional. Desarrollo en rama del mismo `/home/loxi1/projects/apps/documental-platform`, creada con git switch; reintegración validada en main. No crear worktrees/candidatos/LAB como método ordinario; excepciones justificadas y autorizadas PO. Preservar inventarios y custodias históricas; no poda, limpieza ni incorporación automática de ramas. Enterprise conserva su historia como destino de promoción. Este complemento es exclusivamente documental; nuevos commits acreditados en final-complement-r1. El constructor GHCR sigue d0438e4b98a8903bac7021b78c8fcb0ee79fd5fb.

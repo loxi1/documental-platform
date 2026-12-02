@@ -56,7 +56,7 @@ Un informe consolidado por gate; no abrir subgates por comando o prueba ni gates
 
 1. Verificar SOURCE `main` limpio, identificar su commit y comprobar sincronización con `origin/main`, distinguiendo refs locales de consulta remota vigente.
 2. Identificar requerimiento y criterios de aceptación.
-3. Crear rama o worktree aislado desde la base verificada.
+3. Crear una rama focal con `git switch -c` en el mismo SOURCE principal desde main verificado. Antecedente «Crear rama o worktree aislado desde la base verificada»: SUPERADO_COMO_METODO_ORDINARIO por directriz PO del 02/12/2026; excepción solo con autorización expresa.
 4. Delimitar archivos, contratos y validaciones afectadas.
 
 SOURCE limpio y sincronizado habilita NORMAL sin reconciliación histórica ni manifiesto histórico completo. Si avanzó legítimamente, usar el HEAD actual limpio; no regresar automáticamente a un baseline anterior. Si hay cambios o divergencia, preservar trabajo y delimitar la causa; activar RECOVERY solo bajo sus condiciones.
@@ -140,3 +140,14 @@ La aceptación PO, ratificación MI e integración/publicación del estándar R1
 El mandato PO/MSE Actual-MSE3.0 delegó la ejecución a MSE3.2/Codex con ventana expresa y una release integrada. No crea gates ni redefine competencias generales por inferencia. Ver [runbook rector](../18-runbooks/post-mvp-integral-g4-operacion-2026-12-02.md).
 
 Separar ejecución técnica, aceptación PO, publicación documental, instalación R3, indexación y dictamen final. RunSUCCESS no identifica attempt/job/artefacto; backup legible no es restorePROD; HEAD404 aislado no acredita autoría DELETE. Las excepciones PO (SELECT, ventana, pulls exactos) mantienen su alcance, sin convertirse en política permanente. Preservar UNKNOWN y observaciones diferidas. R3 mantiene diez manuales sin R4; el delta se contrasta con base instalada30/11 por hashes y diff real.
+
+
+## Directriz permanente PO — SOURCE centralizado — 02/12/2026
+
+**VIGENTE. Prevalece sobre procedimientos históricos incompatibles.** SOURCE `main` es la fuente canónica acumulativa del código funcional. El único repositorio ordinario de desarrollo es `/home/loxi1/projects/apps/documental-platform`. Cada requerimiento empieza desde `main` actualizado y crea una rama mediante `git switch -c` en ese mismo repositorio. Se reutilizan pnpm, dependencias, lockfile e infraestructura DEV existentes; tras validación y autorización G3, el incremento vuelve a SOURCE `main`.
+
+Enterprise `/home/loxi1/projects/apps/documental-platform-bbti-prod` recibe únicamente código y SQL ya integrados en SOURCE. No es un segundo proyecto de desarrollo. La promoción productiva sigue SOURCE → Enterprise → GHCR integrado 4/4 → EC2. Las migraciones RDS se ejecutan exclusivamente desde Enterprise local con runner institucional; el orden migración/deploy depende de compatibilidad y autorización, no de una receta fija.
+
+Worktrees por requerimiento, candidatos o repositorios paralelos, LAB adicionales, releases aisladas, builds parciales productivos y parches independientes quedan SUPERADOS_COMO_METODO_ORDINARIO. Tampoco se desarrolla funcionalidad directamente en Enterprise ni se parchea código en EC2. Una excepción requiere justificación y autorización expresa PO. La custodia de worktrees y candidatos históricos se preserva: esta norma no autoriza limpieza, poda ni eliminación.
+
+Procedimiento acreditado y comandos efectivos: [SOURCE centralizado](../18-runbooks/source-centralizado-procedimiento-2026-12-02.md). NORMAL predeterminado; RECOVERY solo por anomalía real. Codex opcional; MSE3.1 no es dependencia permanente. Máximo cuatro gates; no repetir etapas cerradas sin delta.

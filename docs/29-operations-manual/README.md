@@ -1142,3 +1142,16 @@ Cierre técnico/funcional físico acreditado; este incremento esexclusivamentedo
 Esta adenda prevalece para este incremento sobre las instantáneas históricas. G4.5 migración0029 PASS, G4.6 despliegue PASS y G4.7 PASS_PO en Compras, Almacén, Finanzas y Contabilidad. Constructor Enterprise d0438e4b, run46743743160 attempt2/job143007690881. No repetir operaciones cerradas. Cierre institucional e indexación nueva pendientes.
 
 Procedimiento único: [operación post-MVP G4](../18-runbooks/post-mvp-integral-g4-operacion-2026-12-02.md). Conserva autenticación, identidades OCI, Compose/overrides, R2 READ_ONLY, NAS/APISPERU, PG18, permisos, deparse, ventana, runner y recuperación. Consultar manifest/inventario; R3 única, apoyo02/12 separado y08 intacto. No ejecutar recetas históricas solo por leerlas.
+
+
+## Precedencia SOURCE centralizado — 02/12/2026
+
+## Directriz permanente PO — SOURCE centralizado — 02/12/2026
+
+**VIGENTE. Prevalece sobre procedimientos históricos incompatibles.** SOURCE `main` es la fuente canónica acumulativa del código funcional. El único repositorio ordinario de desarrollo es `/home/loxi1/projects/apps/documental-platform`. Cada requerimiento empieza desde `main` actualizado y crea una rama mediante `git switch -c` en ese mismo repositorio. Se reutilizan pnpm, dependencias, lockfile e infraestructura DEV existentes; tras validación y autorización G3, el incremento vuelve a SOURCE `main`.
+
+Enterprise `/home/loxi1/projects/apps/documental-platform-bbti-prod` recibe únicamente código y SQL ya integrados en SOURCE. No es un segundo proyecto de desarrollo. La promoción productiva sigue SOURCE → Enterprise → GHCR integrado 4/4 → EC2. Las migraciones RDS se ejecutan exclusivamente desde Enterprise local con runner institucional; el orden migración/deploy depende de compatibilidad y autorización, no de una receta fija.
+
+Worktrees por requerimiento, candidatos o repositorios paralelos, LAB adicionales, releases aisladas, builds parciales productivos y parches independientes quedan SUPERADOS_COMO_METODO_ORDINARIO. Tampoco se desarrolla funcionalidad directamente en Enterprise ni se parchea código en EC2. Una excepción requiere justificación y autorización expresa PO. La custodia de worktrees y candidatos históricos se preserva: esta norma no autoriza limpieza, poda ni eliminación.
+
+Operación incremental y scripts efectivos: [runbook rector](../18-runbooks/source-centralizado-procedimiento-2026-12-02.md). Mantener terminales/infraestructura DEV existentes; no ejecutar builds, limpieza .next ni reinicios por una actualización documental. Antecedentes G4, runtime y políticas preservados.

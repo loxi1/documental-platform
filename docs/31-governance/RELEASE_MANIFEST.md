@@ -4174,3 +4174,10 @@ PO: OC002896/doc516/file508, TEMP353, exp7/código060102; facturaF001-0000960/do
 Incidencias resueltas y procedimientos institucionalizados: attempts/digests, deparse4→0→4, SELECT excepcional porPO, clientePG18 existente, autenticación efímera y escapeCompose, PNG/CORS. Scripts originales inalterados; copias documentales en apoyo02/12. Observaciones y testigos diferidos preservados. Los SHA documentales posteriores se acreditan en recibos externos, sin autorreferencia del commit.
 
 Expediente `/home/loxi1/bbti-evidence/post-mvp-schema-cleanup-r1/g4/2026-12-02/documentary-closure-r1`. G4_CLOSED=NO_UNTIL_INSTITUTIONAL_RECONCILIATION.
+
+
+## Complemento final de suficiencia documental — 02/12/2026
+
+Acción BBTI_POST_MVP_INTEGRAL_G4_DOCUMENTARY_FINAL_COMPLEMENT_R1, directriz PO y revisión MSE3.2/MSE3.1. Preserva SOURCE documental anterior e62fedea431505412c16dfb4753c26ad5ed7f915 y Enterprise/EC2 anterior d9fab58681cdef044ab2bc2a533622cb4378ebe7 como antecedentes. Sin delta funcional, SQL, runtime ni imágenes. Constructor Enterprise d0438e4b98a8903bac7021b78c8fcb0ee79fd5fb; GHCR46743743160 attempt2/job143007690881 y aceptación cuatro áreas permanecen vigentes.
+
+Se institucionaliza SOURCE centralizado, comandos pnpm por rutas efectivas, contratos Auth, futuras migraciones y precedencia histórica. Se corrigen H01–H06 documentalmente. R3 final compara contra la revisión indexada del30/11, custodiando la intermedia no indexada del02/12. Nuevos SHA documentales y custodia se acreditan en el expediente externo final-complement-r1 tras publicar, sin autorreferencia ficticia. Recibo nuevo Bibliotecario PENDING; dictamen institucional G4 reservado. Sin pruebas, builds, RDS, storage ni despliegue.

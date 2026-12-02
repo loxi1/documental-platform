@@ -933,3 +933,8 @@ Cierre técnico/funcional físico acreditado; este incremento esexclusivamentedo
 Prevalece sobre prioridades históricas incompatibles, conservando antecedentes. No reabrir G2/G3, SQL0029 ni despliegue; PO aceptó cuatro áreas. SOURCE funcional79ee156a y G3docs153918d1; constructor Enterprise d0438e4b; run46743743160 attempt2/job143007690881; runtime4/4linuxamd64. Manifest y recibos contienen las identidades definitivas.
 
 Leer [índice operativo](../../29-operations-manual/README.md), [runbook único](../../18-runbooks/post-mvp-integral-g4-operacion-2026-12-02.md), manifest/inventario y manual00R3. Copias saneadas y clasificación ancestral en apoyo02/12; dumps/env/tickets excluidos. PNG NAS usa CORS anonymous del visor compartido, preservando PDF/R2 y ticket. No ampliar competencias frontend hacia permisos o migraciones. Mantener límites RENDICION/alias/NULL e históricos/TEMP, sin convertir aceptación visual en prueba exhaustiva.
+
+
+## Continuidad vigente — complemento 02/12/2026
+
+SOURCE principal es el único repositorio ordinario de desarrollo; rama mediante git switch desde main actualizado y regreso validado a main. Enterprise es promoción, no desarrollo paralelo; RDS desde Enterprise local, nunca EC2. Worktrees/candidatos/LAB históricos no son rutina; excepciones solo con PO. Leer [procedimiento rector](../../18-runbooks/source-centralizado-procedimiento-2026-12-02.md) y manual00 R3 antes de usar recetas antiguas. Codex opcional; MSE3.1 no es dependencia permanente. No reabrir diferidos ni repetir etapas cerradas.

@@ -50,6 +50,8 @@ La identidad de una migración sigue la ruta controlada:
 
 `development branch → SOURCE main → Enterprise main → checkout productivo EC2 → RDS PROD`
 
+> HISTORICO / SUPERADO_COMO_METODO_ORDINARIO para la ejecución RDS: la promoción de código puede sincronizar EC2, pero la migración se ejecuta exclusivamente desde Enterprise local. El detalle histórico de verificación en EC2 no es una instrucción vigente de escritura. Ver complemento rector del 02/12/2026 al final.
+
 Antes de integrar a SOURCE:
 
 1. cerrar el SQL;
@@ -162,3 +164,12 @@ Precedencia sobre recetas históricas que mandan ejecutar desde EC2: runner inst
 0029 fue aplicada desde Enterprise local por el runner institucional, hash `be0134dedae1d07e88a31484f29c6001eeb351d271ef033383da105e05408bc5`. Ledger17;16checksums anteriores idénticos; nueve vacías retiradas,29 protegidas estructuralmente y tmp_expedientes661filas conservada. PROD49→40, documentos39→30; core7/auth3. No forzar los conteos G2 ni modificar/repetir0029.
 
 El [runbook rector](../18-runbooks/post-mvp-integral-g4-operacion-2026-12-02.md) documenta cliente18.6, parser seguro, compilación/dist, dump/TOC/lectura completa, SELECT excepcional restituido porPO, RRREADONLY/deparse frente a READCOMMITTED mutante, locks/ledger y recuperación. No GRANT automático ni excluir una tabla para forzar backupPASS. Un respaldo legible no acredita restauración productiva.
+
+
+## Complemento rector — futuras migraciones — 02/12/2026
+
+Prevalece sobre recetas históricas que ubican la escritura RDS en EC2 o exigen otro LAB por tarea. DEV desde SOURCE principal y PROD desde Enterprise local, nunca EC2; cada requerimiento se desarrolla en rama dentro del SOURCE único. Las pruebas aisladas SQL0029 fueron excepcionales y autorizadas; no son un harness de uso productivo ni requisito ordinario universal.
+
+Mantener SQL/checksums históricos y ledger inmutables. Versionar nuevas migraciones, seeds y aprovisionamiento; no repetir seeds iniciales sobre bases operativas. El manifest actual contiene entradas relativas al directorio de migraciones: verificar allí mediante `(cd infra/postgres/migrations && sha256sum -c manifest.sha256)`. Acreditar destino y comportamiento del runner antes de verify/status/write. Evaluar compatibilidad esquema/runtime en ambas direcciones y decidir orden migración/deploy por release; las fronteras DB_WRITE y despliegue son autorizaciones de alcance dentro del gate, no nuevos gates.
+
+La migración SQL0029 permanece aplicada y congelada; no se reejecuta. Ventana, GRANT excepcional y herramientas G2 no se convierten en política permanente. Rollback de imágenes, rollback transaccional y recuperación posterior a COMMIT son distintos. Detalle y comandos: [procedimiento rector](../18-runbooks/source-centralizado-procedimiento-2026-12-02.md#5-futuras-migraciones-y-aprovisionamiento).
