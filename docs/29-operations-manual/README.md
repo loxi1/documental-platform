@@ -1135,3 +1135,10 @@ Reservas1–6/archivos498–503 quedanexcluidos porconfirmaciónanteriora20Z. Fi
 HyperBackupCLOSED_PASS_PO;recuperaciónhashPASS;riesgomismovolumenBASIC eintervaloentrebackupsdiarios aceptados. No se atribuyebackup previoacadanuevodocumento. Sinreaperturabackup,OCR/R2/NAS/periodos/migraciones/infraestructura, sinDELETEdirecto,cron,timersni nuevosservicios.
 
 Cierre técnico/funcional físico acreditado; este incremento esexclusivamentedocumental. Commit/pushSOURCE→adendaspropiasEnterprise→sincronizaciónEC2 documental, sinrebuild nirecreate. SHAfinales ypreservaciónruntime se registran enrecibosexternos tras ejecución, evitandoautorreferencia. EntregaMSEActual paraactualizaciónincrementalR3,Bibliotecario,legadosucesoryresolucióndefinitivaG4;noafirmar indexaciónoaprobaciónexternanorecibida.
+
+
+## Continuidad vigente — 02/12/2026 — post-MVP integral
+
+Esta adenda prevalece para este incremento sobre las instantáneas históricas. G4.5 migración0029 PASS, G4.6 despliegue PASS y G4.7 PASS_PO en Compras, Almacén, Finanzas y Contabilidad. Constructor Enterprise d0438e4b, run46743743160 attempt2/job143007690881. No repetir operaciones cerradas. Cierre institucional e indexación nueva pendientes.
+
+Procedimiento único: [operación post-MVP G4](../18-runbooks/post-mvp-integral-g4-operacion-2026-12-02.md). Conserva autenticación, identidades OCI, Compose/overrides, R2 READ_ONLY, NAS/APISPERU, PG18, permisos, deparse, ventana, runner y recuperación. Consultar manifest/inventario; R3 única, apoyo02/12 separado y08 intacto. No ejecutar recetas históricas solo por leerlas.

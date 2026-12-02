@@ -4150,3 +4150,27 @@ ONE_INTEGRATED_RELEASE=PRESERVED.
 
 Bibliotecario R3: actualizacion posterior al cierre
 institucional correspondiente.
+
+
+## 2026-12-02 — Cierre operativo post-MVP integral (G4.8 documental)
+
+Prevalece para este incremento; historia preservada. SOURCE funcional `79ee156a1ceaac102c9a5f32a4160aaf317f8f84`; G3 documental `153918d1fff308ca36553e4a2321afa9bd57b904`. Enterprise constructor `d0438e4b98a8903bac7021b78c8fcb0ee79fd5fb`. G1–G3 cerrados institucionalmente; G4.5 migraciónPASS, G4.6 técnicoPASS y G4.7 aceptación01/12 PASS_PO en cuatro áreas. Dictamen final reservado a MSE Actual/MSE3.0; recibo Bibliotecario nuevo PENDING.
+
+GHCR46743743160: attempt1/job142987633466 y attempt2/job143007690881, mismo constructor, ambos success. Se desplegó attempt2; la caché inicial correspondía a manifests amd64 attempt1. No equiparar índice, manifest y config. [Procedencia y operación](../18-runbooks/post-mvp-integral-g4-operacion-2026-12-02.md).
+
+| Componente | OCI index desplegado | Manifest linux/amd64 |
+|---|---|---|
+| api-gateway | `sha256:3fe3c41790332a530f7306bd5c2a18829009ecb2e1239fd8373c70304aeb734d` | `sha256:eac169036b0face5cca9a3b19cb68ab56fd337330a9558ef309cf314c6b89342` |
+| ms-auth | `sha256:c09bc330bb3f3f2a4bb54cc7b968235169ae99ae7b657c5883f5e80787957e14` | `sha256:b59e5e87ed20c4d812ee5fb3a6cccee694940c09868e0d97c94232a1bc6910ed` |
+| ms-documentos | `sha256:25dd5882be3be902091f257807b423093333ddf22e32de98e2a32c5f6c2fa2cb` | `sha256:3c976349859d6618fc5388fec0fc507ed3e51c9ba455f68a29a89f590e3b625f` |
+| web-admin | `sha256:1de098055cf915677a340eecf6a7b7be9cb989c252bb8db1a538d628db8fe940` | `sha256:28aec89f6420cdd0ba020fdcd6aa12e1b8f70344b9c42d21badd87f2ae12c80f` |
+
+EC2 FF5a6f063c52bd305a85fdde0a97b56a2be229a31c→constructor. Release `/home/ubuntu/releases/documental-platform-bbti/integrated-46743743160-d0438e4b-r1`. Config.Image/RepoDigests e Image observado corresponden al OCI de la tabla, linux/amd64, running/restart0. NATS/Traefik intactos, OCR restablecido y env/NAS/NUEVOS/CSV/APISPERU preservados. PO autorizó cuatro pulls exactos attempt2 tras acreditar ausencia; no hubo rebuild ni publicación nueva.
+
+SQL0029 aplicada, SHA256 `be0134dedae1d07e88a31484f29c6001eeb351d271ef033383da105e05408bc5`; ledger17/17,16checksums históricos idénticos; nueve retiradas,29 protegidas estructuralmente. tmp_expedientesOID23530/661filas/fingerprint preservados. PROD49→40, documentos39→30, core7/auth3. No afirmar comparación de datos de todas las filas de29. Backup privado1238461bytes, SHA256 `982c8dc7ca7ef526737b5815ac8a198487bb970ac53bfbb0fa478f941157ebf5`; TOC49/49TABLEDATA/35secuencias y lectura íntegraPASS. No restauraciónPROD ejecutada; G2restore48 se reutiliza como antecedente.
+
+PO: OC002896/doc516/file508, TEMP353, exp7/código060102; facturaF001-0000960/doc517/files509/V2510; guíaT001-0000218/doc518/files511/V2512; RHOP171/doc520/file513. READONLY02/12: seis NASVERIFICADO, DELETE204/mismo intento y HEAD404 actual. La respuesta R2 intermedia de510 no es el estado final. PO y verificación técnica independiente se distinguen.
+
+Incidencias resueltas y procedimientos institucionalizados: attempts/digests, deparse4→0→4, SELECT excepcional porPO, clientePG18 existente, autenticación efímera y escapeCompose, PNG/CORS. Scripts originales inalterados; copias documentales en apoyo02/12. Observaciones y testigos diferidos preservados. Los SHA documentales posteriores se acreditan en recibos externos, sin autorreferencia del commit.
+
+Expediente `/home/loxi1/bbti-evidence/post-mvp-schema-cleanup-r1/g4/2026-12-02/documentary-closure-r1`. G4_CLOSED=NO_UNTIL_INSTITUTIONAL_RECONCILIATION.

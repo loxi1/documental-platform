@@ -155,3 +155,10 @@ SOURCE conserva excluidos los scripts locales de recuperación no rastreados.
 
 0025 auth_version aplicada y preservada. 0026 `infra/postgres/migrations/0026_archivados_documentales.sql`, SHA256 `609bb06532b8bcc745a0caff695bd60e20eb98079e33436b542c9aae0343aae6`, aplicada DEV/PROD. RDS 24/11: ejecución ENTERPRISE_LOCAL, ledger 0→1, tabla documentos.archivados_documentales, owner document_platform, cuatro índices y dos triggers acreditados; CREATE temporal revocado. `RDS_MIGRATION_0026=CLOSED_PASS`, esquema PASS y seguridad restaurada PASS (evidencia heredada, no SQL nuevo).
 Precedencia sobre recetas históricas que mandan ejecutar desde EC2: runner institucional `@documental/database`, DEV exclusivamente desde SOURCE local y PROD exclusivamente desde Enterprise local, con autorización DB_WRITE específica, checksum, transacción, advisory lock y ledger. EC2 no es origen de ejecución de migraciones. No repetir 0025/0026 ni editar SQL aplicado/manifest.sha256/ledger. GIS/gis_db excluidos. La publicación documental no ejecuta migraciones.
+
+
+## 02/12/2026 — SQL0029 aplicada y operación PG18
+
+0029 fue aplicada desde Enterprise local por el runner institucional, hash `be0134dedae1d07e88a31484f29c6001eeb351d271ef033383da105e05408bc5`. Ledger17;16checksums anteriores idénticos; nueve vacías retiradas,29 protegidas estructuralmente y tmp_expedientes661filas conservada. PROD49→40, documentos39→30; core7/auth3. No forzar los conteos G2 ni modificar/repetir0029.
+
+El [runbook rector](../18-runbooks/post-mvp-integral-g4-operacion-2026-12-02.md) documenta cliente18.6, parser seguro, compilación/dist, dump/TOC/lectura completa, SELECT excepcional restituido porPO, RRREADONLY/deparse frente a READCOMMITTED mutante, locks/ledger y recuperación. No GRANT automático ni excluir una tabla para forzar backupPASS. Un respaldo legible no acredita restauración productiva.

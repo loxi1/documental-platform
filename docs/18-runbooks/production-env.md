@@ -131,3 +131,10 @@ Reservas1–6/archivos498–503 quedanexcluidos porconfirmaciónanteriora20Z. Fi
 HyperBackupCLOSED_PASS_PO;recuperaciónhashPASS;riesgomismovolumenBASIC eintervaloentrebackupsdiarios aceptados. No se atribuyebackup previoacadanuevodocumento. Sinreaperturabackup,OCR/R2/NAS/periodos/migraciones/infraestructura, sinDELETEdirecto,cron,timersni nuevosservicios.
 
 Cierre técnico/funcional físico acreditado; este incremento esexclusivamentedocumental. Commit/pushSOURCE→adendaspropiasEnterprise→sincronizaciónEC2 documental, sinrebuild nirecreate. SHAfinales ypreservaciónruntime se registran enrecibosexternos tras ejecución, evitandoautorreferencia. EntregaMSEActual paraactualizaciónincrementalR3,Bibliotecario,legadosucesoryresolucióndefinitivaG4;noafirmar indexaciónoaprobaciónexternanorecibida.
+
+
+## 02/12/2026 — Configuración efectiva preservada
+
+Post-MVP integrado: constructor d0438e4b; GHCR46743743160 attempt2/job143007690881. Env, NAS, APISPERU, NUEVOS y CSV se preservaron por hashes, modelo y entorno activo. El [runbook rector](post-mvp-integral-g4-operacion-2026-12-02.md) contiene orden exacto de overrides y usuario/contexto Docker.
+
+Compose puede serializar `$` como `$$`. Antes de atribuir cambio de contraseña, contrastar en memoria su entorno de interpolación con el activo; aquí coincidían. No imprimir Config.Env ni JSON con secretos, ni copiar env/authfiles a Git o ZIP. El nombre delete.disabled.override.yml no representa estado efectivo. La autenticación se reutilizó en memoria, sin cambios persistentes. Una publicación docs-only no exige pull, recreación ni migración.

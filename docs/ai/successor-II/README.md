@@ -926,3 +926,10 @@ Reservas1–6/archivos498–503 quedanexcluidos porconfirmaciónanteriora20Z. Fi
 HyperBackupCLOSED_PASS_PO;recuperaciónhashPASS;riesgomismovolumenBASIC eintervaloentrebackupsdiarios aceptados. No se atribuyebackup previoacadanuevodocumento. Sinreaperturabackup,OCR/R2/NAS/periodos/migraciones/infraestructura, sinDELETEdirecto,cron,timersni nuevosservicios.
 
 Cierre técnico/funcional físico acreditado; este incremento esexclusivamentedocumental. Commit/pushSOURCE→adendaspropiasEnterprise→sincronizaciónEC2 documental, sinrebuild nirecreate. SHAfinales ypreservaciónruntime se registran enrecibosexternos tras ejecución, evitandoautorreferencia. EntregaMSEActual paraactualizaciónincrementalR3,Bibliotecario,legadosucesoryresolucióndefinitivaG4;noafirmar indexaciónoaprobaciónexternanorecibida.
+
+
+## Relevo vigente — 02/12/2026 — post-MVP integral
+
+Prevalece sobre prioridades históricas incompatibles, conservando antecedentes. No reabrir G2/G3, SQL0029 ni despliegue; PO aceptó cuatro áreas. SOURCE funcional79ee156a y G3docs153918d1; constructor Enterprise d0438e4b; run46743743160 attempt2/job143007690881; runtime4/4linuxamd64. Manifest y recibos contienen las identidades definitivas.
+
+Leer [índice operativo](../../29-operations-manual/README.md), [runbook único](../../18-runbooks/post-mvp-integral-g4-operacion-2026-12-02.md), manifest/inventario y manual00R3. Copias saneadas y clasificación ancestral en apoyo02/12; dumps/env/tickets excluidos. PNG NAS usa CORS anonymous del visor compartido, preservando PDF/R2 y ticket. No ampliar competencias frontend hacia permisos o migraciones. Mantener límites RENDICION/alias/NULL e históricos/TEMP, sin convertir aceptación visual en prueba exhaustiva.
