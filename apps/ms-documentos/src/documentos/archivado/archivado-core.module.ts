@@ -8,6 +8,6 @@ import { ArchivadoPostcommit } from './archivado-postcommit';
 @Module({
   imports: [NatsModule, CargaSeguraStorageModule],
   providers: [ArchivadoMaterializacionService, {provide:'ARCHIVADO_MATERIALIZACION',useExisting:ArchivadoMaterializacionService}, ArchivadoDocumentalService, ArchivadoRuntimeService, ArchivadoPostcommit],
-  exports: [ArchivadoDocumentalService, ArchivadoRuntimeService, ArchivadoPostcommit, CargaSeguraStorageModule],
+  exports: [ArchivadoMaterializacionService, ArchivadoDocumentalService, ArchivadoRuntimeService, ArchivadoPostcommit, CargaSeguraStorageModule],
 })
 export class ArchivadoCoreModule {}

@@ -54,7 +54,7 @@ run('OP subtypes institutional DEV physical circuit (witnesses preserved)',()=>{
   let body='%PDF-1.4\n';const offsets=[0];objects.forEach((o,i)=>{offsets.push(Buffer.byteLength(body));body+=`${i+1} 0 obj\n${o}\nendobj\n`;});const start=Buffer.byteLength(body);body+='xref\n0 6\n0000000000 65535 f \n'+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`;return Buffer.from(body);
  }
  beforeAll(async()=>{
-  const root=resolve(__dirname,'../../../../..');env=parseEnv(readFileSync(resolve(root,'.env'),'utf8'));const url=new URL(env.DATABASE_URL);
+  const root=resolve(__dirname,'../../../../..');env={};for(const [key,value] of Object.entries(parseEnv(readFileSync(resolve(root,'.env'),'utf8')))){if(typeof value==='string')env[key]=value;}const url=new URL(env.DATABASE_URL);
   expect(url.hostname).toBe('172.29.0.2');expect(url.pathname).toBe('/gestion_documental_g2_prodclone_20261028');expect(decodeURIComponent(url.username)).toBe('bbti_lab3005_app');
   expect(env.R2_NAS_DESTINATION).toBe('SYNOLOGY_DEV');expect(env.R2_NAS_SMB_HOST).toBe('192.168.0.198');expect(env.R2_NAS_SMB_ROOT).toBe('_DEV_DOCUMENTAL_PLATFORM');
   expect(env.R2_NAS_ARCHIVE_ENABLED).toBe('true');expect(env.R2_NAS_AUTO_ENABLED).toBe('true');

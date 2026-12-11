@@ -49,7 +49,7 @@ describe('P1: identidad autenticada y versiones por relación persistida', () =>
   });
   it.each(['FACTURA','GUIA_REMISION'])('usa periodo para candidata %s sin promover', async tipo => {
     const period = { resolverParaVersion: jest.fn().mockResolvedValue({ fecha: new Date('2026-07-21T00:00:00Z') }) };
-    const svc = new DocumentosUploadService({} as any, {} as any, {} as any, period as any, {} as any);
+    const svc = new DocumentosUploadService({get:()=>undefined} as any, {} as any, {} as any, period as any);
     const put = jest.spyOn(svc as any, 'subirAR2').mockResolvedValue(undefined);
     jest.spyOn(svc as any, 'resolveBucket').mockReturnValue('dev');
     (sql as unknown as jest.Mock).mockResolvedValueOnce([{ id: 487, tipo_documental: tipo, cliente_abreviatura: 'BBTI' }])

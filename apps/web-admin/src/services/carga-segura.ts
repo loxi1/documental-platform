@@ -149,7 +149,18 @@ export type ComprasTempContext = {
   tipoDocumental: 'OC' | 'OS' | 'FACTURA'; expedienteId: number;
   canalIngreso?: 'COMPRAS_NUEVO_UPLOAD_PRINCIPAL' | 'COMPRAS_EDITAR_UPLOAD';
   documentoBaseId?: number; grupoFacturaId?: number;
+  recepcion?: RecepcionFacturaCompras;
 };
+export type RecepcionFacturaCompras = {grupoFundadorId:number;reclamacionId:string;
+  guias:Array<{grupoFacturaId:number;documentoId:number}>};
+export function normalizarRecepcionCompras(r:RecepcionFacturaCompras):RecepcionFacturaCompras {
+  if(!r||!Number.isSafeInteger(r.grupoFundadorId)||r.grupoFundadorId<=0||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(r.reclamacionId)||
+    !Array.isArray(r.guias)||r.guias.length>100||r.guias.some(g=>!Number.isSafeInteger(g.grupoFacturaId)||g.grupoFacturaId<=0||!Number.isSafeInteger(g.documentoId)||g.documentoId<=0)||
+    new Set(r.guias.map(g=>g.documentoId)).size!==r.guias.length)throw new Error('Selección de regularización inválida.');
+  return {grupoFundadorId:r.grupoFundadorId,reclamacionId:r.reclamacionId,
+    guias:r.guias.map(g=>({grupoFacturaId:g.grupoFacturaId,documentoId:g.documentoId})).sort((a,b)=>a.grupoFacturaId-b.grupoFacturaId||a.documentoId-b.documentoId)};
+}
 export type ComprasTempResult = Record<string, any> & { tempId: number; tempIdentity: string; tempContextKey: string };
 function comprasTempContextKey(context: ComprasTempContext) {
   return `bbti:compras-temp:${context.expedienteId}:${context.tipoDocumental}:${context.documentoBaseId ?? ''}`;
@@ -194,9 +205,14 @@ export async function recuperarTemporalCompras(context: ComprasTempContext, temp
     metadata: { ...(result.metadata?.metadata ?? result.metadata ?? {}), ...(draft ?? {}), tipoDocumental: context.tipoDocumental },
     nombreArchivo: row.nombreOriginal, signedUrl: preview?.signedUrl ?? preview?.url,
     archivo: { nombreArchivo: row.nombreOriginal, signedUrl: preview?.signedUrl ?? preview?.url },
+    recepcion: row.borradorDocumental?.recepcion ?? null,
     documentalResult: row.documentalResult, temporal: true };
 }
 export async function cargarTemporalCompras(file: File, context: ComprasTempContext): Promise<ComprasTempResult> {
+  if(context.recepcion) {
+    if(context.tipoDocumental!=='FACTURA')throw new Error('La regularización requiere Factura.');
+    context={...context,recepcion:normalizarRecepcionCompras(context.recepcion)};
+  }
   const contextKey = comprasTempContextKey(context);
   const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer())))
     .map(v => v.toString(16).padStart(2, '0')).join('');
@@ -218,6 +234,17 @@ export async function cargarTemporalCompras(file: File, context: ComprasTempCont
     record.tempId = row.tempId; sessionStorage.setItem(contextKey, JSON.stringify(record));
   }
   const row = unwrap<any>((await api.get(`/documentos/tmp/${record.tempId}`)).data);
+  if (context.recepcion) {
+    const previo = row.borradorDocumental?.recepcion;
+    if (previo && JSON.stringify(normalizarRecepcionCompras(previo))!==JSON.stringify(context.recepcion))
+      throw new Error('La Factura tiene otra selección de regularización persistida. Recupere su registro original.');
+    if (!previo && !row.documentalResult) {
+      await validarTemporalCompras({tempId:record.tempId,tempIdentity:record.key,tempContextKey:contextKey,
+        tipoDocumental:'FACTURA',comprasFactura:{expedienteId:context.expedienteId,documentoBaseId:context.documentoBaseId},
+        recepcion:context.recepcion}, {expedienteId:context.expedienteId,documentoBaseId:context.documentoBaseId,
+          tipoRelacion:'adjunto_factura',esPrincipal:false,metadata:row.borradorDocumental?.metadata??{}},true);
+    }
+  }
   if (!row.ocrCandidate && !row.documentalResult) {
     try {
       await api.post(`/documentos/tmp/${record.tempId}/procesar-ocr`, { tipoEsperado: context.tipoDocumental,
@@ -229,6 +256,7 @@ export async function cargarTemporalCompras(file: File, context: ComprasTempCont
 }
 export async function validarTemporalCompras(result: ComprasTempResult, input: Record<string, any>, draft = false) {
   const data = { ...input, expedienteId: Number(input.expedienteId),
+    ...(result.recepcion ? {recepcion: result.recepcion} : {}),
     ...(input.documentoBaseId == null ? {} : { documentoBaseId: Number(input.documentoBaseId) }),
     tipoDocumental: result.tipoDocumental };
   const path = result.comprasFactura

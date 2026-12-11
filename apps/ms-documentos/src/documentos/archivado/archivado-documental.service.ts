@@ -1,3 +1,4 @@
+import { exigirIdentidadVersionNm } from '../nm-identidad-version';
 import { idArchivadoDevAdmitido } from './archivado-seguridad';
 import { resolverFechaDocumentalR2 } from '../periodo-documental-r2.fecha';
 import { resolverPeriodoDesdeRelacionesR2 } from '../periodo-documental-r2.resolver';
@@ -8,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { Injectable, Optional, Inject, ConflictException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ArchivadoRepository, type ArchivadoSql } from './archivado.repository';
-import { resolverNombreArchivado, extensionArchivadoDesdeMime } from './archivado-nomenclatura';
+import { resolverNombreArchivado, resolverMaestroNm, extensionArchivadoDesdeMime } from './archivado-nomenclatura';
 
 type Executor = { unsafe: (query: string, values: any[]) => PromiseLike<any[]> };
 function adapter(tx: Executor): ArchivadoSql {
@@ -18,7 +19,7 @@ function reservaEstable(parts: unknown[]): string {
   const h=createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0,32);
   return `${h.slice(0,8)}-${h.slice(8,12)}-8${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20)}`;
 }
-export type ReservaDocumental = { reservaId: string; key: string };
+export type ReservaDocumental = { reservaId: string; key: string; nmContrato?:true; nmClase?:'MAESTRO_OC_OS'|'CUSTODIA_CONTABLE' };
 
 /** Domain bridge using existing period rules and writers; NAS remains exclusively postcommit. */
 @Injectable()
@@ -26,12 +27,13 @@ export class ArchivadoDocumentalService {
   constructor(private readonly config: ConfigService, @Optional() private readonly postcommit?: ArchivadoPostcommit,
     @Optional() @Inject('ARCHIVADO_MATERIALIZACION') private readonly materializacion?:ArchivadoMaterializacionService) {}
   conConfirmacion<T>(work: () => Promise<T>): Promise<T> {
-    const commit=()=>this.postcommit ? this.postcommit.ejecutar(work) : work();
-    return this.habilitado() && this.materializacion ? this.materializacion.conSesion(commit) : commit();
+    // Release the materialization session/exclusion before dispatching physical work.
+    const commit=()=>this.habilitado() && this.materializacion ? this.materializacion.conSesion(work) : work();
+    return this.postcommit ? this.postcommit.ejecutar(commit) : commit();
   }
   habilitado(): boolean { return this.config.get<string>('R2_NAS_ARCHIVE_ENABLED') === 'true'; }
 
-  async prepararCompras(tx: Executor, row: any, input: any, tecnico: string, actor: any, fingerprint: string): Promise<{
+  async prepararCompras(tx: Executor, row: any, input: any, tecnico: string, actor: any, fingerprint: string, facturaOrdinaria?:{reclamacionId:string;grupoFacturaId:number;cargaOperacionId:number;fingerprint:string}): Promise<{
     destination: string; reserva: ReservaDocumental | null; bloqueo?: string;
   }> {
     if (!this.habilitado()) return { destination: tecnico, reserva: null };
@@ -41,6 +43,7 @@ export class ArchivadoDocumentalService {
     const parts=tecnico.split('/');
     if(parts.length!==5||parts[0]!=='documentos'||parts[3]!==row.empresa_codigo) throw new Error('ARCHIVADO_JERARQUIA_NO_COINCIDE');
     const metadata=input.metadata;
+    const maestro=['OC','OS'].includes(input.tipoDocumental);
     let principal: { tipo: 'OC'|'OS'|'OP'; numero: string } | undefined;
     if(['FACTURA','RECIBO_HONORARIO','GUIA_REMISION','NOTA_INGRESO','TRANSFERENCIA','PAGO_TRANSFERENCIA','DETRACCION','PAGO_DETRACCION'].includes(input.tipoDocumental)) {
       const rows=input.origen==='REGULARIZACION_OP' ? await tx.unsafe(`SELECT d.tipo_documental,d.numero
@@ -59,12 +62,29 @@ export class ArchivadoDocumentalService {
       if(rows.length!==1) throw new Error('ARCHIVADO_PRINCIPAL_NO_ACREDITADO');
       principal={tipo:rows[0].tipo_documental==='ORDEN_PAGO'?'OP':rows[0].tipo_documental,numero:String(rows[0].numero??'')};
     }
+    if(facturaOrdinaria){
+      const proof=await tx.unsafe(`SELECT q.id FROM bbti_nm.nm_reclamaciones_documentales q
+        JOIN documentos.carga_operaciones o ON o.id=q.carga_operacion_id
+        WHERE q.id=$1::uuid AND q.grupo_factura_id=$2::bigint AND o.id=$3::bigint
+          AND q.tipo='FACTURA' AND q.estado IN ('ACTIVA','CONSUMIDA') AND q.cancelacion_intento IS NULL
+          AND q.fingerprint=$4 AND o.empresa_codigo=$5 AND o.cliente_destino_id=$6
+          AND (q.contexto->>'expedienteId')::bigint=$7
+          AND (q.contexto#>>'{facturaOrdinaria,cargaOperacionId}')::bigint=o.id`,
+        [facturaOrdinaria.reclamacionId,facturaOrdinaria.grupoFacturaId,row.id,fingerprint,row.empresa_codigo,row.cliente_destino_id,input.expedienteId]);
+      if(proof.length!==1||facturaOrdinaria.cargaOperacionId!==Number(row.id)||facturaOrdinaria.fingerprint!==fingerprint)
+        throw new ConflictException('NM_FACTURA_RESERVA_SERVIDOR_NO_ACREDITADA');
+    }
     const nombre=resolverNombreArchivado({empresa:row.empresa_codigo,periodo:{anio:parts[1],mes:parts[2]},
       tipo:input.tipoDocumental,numero:metadata.numero==null?undefined:String(metadata.numero),
       serie:metadata.serie==null?undefined:String(metadata.serie),
       ruc:String(metadata.ruc??metadata.rucProveedor??metadata.rucEmisor??''),principal,version:1,
-      banco:metadata.banco,numeroOperacion:metadata.numeroOperacion,extension:extensionArchivadoDesdeMime(row.content_type)});
-    if(nombre.estado==='BLOQUEADO') return {destination:tecnico,reserva:null,bloqueo:nombre.motivo};
+      grupoFacturaId:facturaOrdinaria?.grupoFacturaId??input.recepcion?.grupoFundadorId,banco:metadata.banco,numeroOperacion:metadata.numeroOperacion,extension:extensionArchivadoDesdeMime(row.content_type)});
+    if(nombre.estado==='BLOQUEADO'){
+      if(maestro||input.recepcion||facturaOrdinaria)throw new ConflictException('NM_MAESTRO_NOMBRE_NO_APROBADO');
+      return {destination:tecnico,reserva:null,bloqueo:nombre.motivo};
+    }
+    if(maestro){nombre.rutaRelativa=resolverMaestroNm({empresa:row.empresa_codigo,tipo:input.tipoDocumental,numero:String(metadata.numero??''),version:1,extension:extensionArchivadoDesdeMime(row.content_type)});nombre.regla='NM_MAESTRO_OC_OS';}
+    const custodia=maestro?{anio:null,mes:null,nmContrato:true as const,nmClase:'MAESTRO_OC_OS' as const}:{anio:Number(parts[1]),mes:Number(parts[2]),...((input.recepcion||facturaOrdinaria)?{nmContrato:true as const,nmClase:'CUSTODIA_CONTABLE' as const}:{})};
     const cuenta=this.config.get<string>('R2_ACCOUNT_ID')||this.config.get<string>('CLOUDFLARE_ACCOUNT_ID');
     const endpoint=this.config.get<string>('R2_ENDPOINT')||this.config.get<string>('R2_ENDPOINT_URL')
       ||this.config.get<string>('CLOUDFLARE_R2_ENDPOINT')||(cuenta?`https://${cuenta}.r2.cloudflarestorage.com`:null);
@@ -75,15 +95,18 @@ export class ArchivadoDocumentalService {
     try { await new ArchivadoRepository(adapter(tx)).reservar({reservaId,empresa:row.empresa_codigo,
       clienteId:Number(row.cliente_destino_id),expedienteId:input.expedienteId,workspaceId:Number(row.workspace_id),
       contexto:{origen:input.origen??'COMPRAS',tempId:Number(row.id),documentoBaseId:input.documentoBaseId??null,tipo:input.tipoDocumental,
+        ...(facturaOrdinaria?{grupoFacturaId:facturaOrdinaria.grupoFacturaId}:{}),
         ...(input.ordenPagoId?{ordenPagoId:Number(input.ordenPagoId)}:{})},
-      regla:nombre.regla,anio:Number(parts[1]),mes:Number(parts[2]),cuenta:match[1],bucket:row.storage_bucket,
+      regla:nombre.regla,...custodia,cuenta:match[1],bucket:row.storage_bucket,
       key:nombre.rutaRelativa,sha256:row.hash_sha256,bytes:Number(row.tamano_bytes),
       nasDestino:this.config.get<string>('R2_NAS_DESTINATION')||'SYNOLOGY_DEV',ruta:nombre.rutaRelativa,actorId:actor.actorId}); } catch (error) {
+      if((maestro||input.recepcion||facturaOrdinaria) && error instanceof Error && error.message==='ARCHIVADO_COLISION_RESERVA_PERMANENTE')
+        throw new ConflictException('NM_MAESTRO_DESTINO_OCUPADO');
       if (error instanceof Error && error.message==='ARCHIVADO_COLISION_RESERVA_PERMANENTE')
         return {destination:tecnico,reserva:null,bloqueo:'COLISION_NOMENCLATURA_REQUIERE_REGLA'};
       throw error;
     }
-    return {destination:nombre.rutaRelativa,reserva:{reservaId,key:nombre.rutaRelativa}};
+    return {destination:nombre.rutaRelativa,reserva:{reservaId,key:nombre.rutaRelativa,...(maestro?{nmContrato:true as const,nmClase:'MAESTRO_OC_OS' as const}:(input.recepcion||facturaOrdinaria)?{nmContrato:true as const,nmClase:'CUSTODIA_CONTABLE' as const}:{})}};
   }
 
   async confirmacionArchivada(tx:Executor,row:any,key:string):Promise<boolean>{
@@ -109,17 +132,184 @@ export class ArchivadoDocumentalService {
     return matches.length===1;
   }
 
-  async confirmar(tx: Executor, row: any, archivoId: number, documentoId: number): Promise<void> {
+  async confirmar(tx: Executor, row: any, archivoId: number, documentoId: number,efectivo?:{actorId:number;workspaceId?:number}): Promise<void> {
     const r=row.metadata?.archivadoReserva;
     if(!r)return;
     if(!this.habilitado())throw new Error('ARCHIVADO_RESERVA_REQUIERE_FEATURE');
     // The caller supplies its existing materialization/association transaction.
+    let facturaNm=row.metadata?.recepcionNm??row.metadata?.facturaNm;
+    let seleccionRecepcion:unknown=null;
+    if(row.metadata?.recepcionNm){
+      // Earlier C06 seals have claim/principal/fingerprint, but no group/load fields.
+      // Complete only in memory from the already sealed input; the SQL proof below
+      // still requires the consumed claim, exact selection, file and physical identity.
+      const seleccion=row.metadata?.borradorDocumental?.recepcion;
+      const grupo=Number(seleccion?.grupoFundadorId),carga=Number(row.id);
+      if(!seleccion||seleccion.reclamacionId!==facturaNm.reclamacionId||
+        !Number.isSafeInteger(grupo)||grupo<=0||!Number.isSafeInteger(carga)||carga<=0||
+        !Number.isSafeInteger(Number(facturaNm.principalId))||Number(facturaNm.principalId)<=0||
+        facturaNm.fingerprint!==row.metadata?.documentalFingerprint||
+        (facturaNm.grupoFacturaId!=null&&Number(facturaNm.grupoFacturaId)!==grupo)||
+        (facturaNm.cargaOperacionId!=null&&Number(facturaNm.cargaOperacionId)!==carga))
+        throw new ConflictException('NM_CUSTODIA_RECLAMACION_NO_ACREDITADA');
+      facturaNm={...facturaNm,grupoFacturaId:grupo,cargaOperacionId:carga};
+      seleccionRecepcion=seleccion;
+    }
+    if(r.nmContrato===true&&r.nmClase==='CUSTODIA_CONTABLE'){
+      if(!facturaNm?.reclamacionId||
+        !Number.isSafeInteger(Number(facturaNm.grupoFacturaId))||
+        Number(facturaNm.grupoFacturaId)<=0||
+        Number(facturaNm.cargaOperacionId)!==Number(row.id)||
+        !/^[a-f0-9]{64}$/.test(facturaNm.fingerprint??''))
+        throw new ConflictException('NM_CUSTODIA_RECLAMACION_NO_ACREDITADA');
+
+      // Recover only the same pending reservation. Never change its physical identity.
+      const bound=await tx.unsafe(`UPDATE documentos.archivados_documentales a
+        SET contexto=a.contexto||jsonb_build_object('grupoFacturaId',$2::bigint),
+            actualizado_en=clock_timestamp(),
+            evidencia=a.evidencia||jsonb_build_array(
+              jsonb_build_object(
+                'evento','NM_CUSTODIA_CONTEXTO_ACREDITADO',
+                'fecha',clock_timestamp(),
+                'grupoFacturaId',$2::bigint,
+                'tempId',$3::bigint,
+                'reclamacionId',$4::uuid,
+                'documentoId',$6::integer,
+                'archivoId',$7::integer,
+                'actorId',$9::integer
+              )
+            )
+        FROM bbti_nm.nm_reclamaciones_documentales q
+        JOIN documentos.grupos_factura g ON g.id=q.grupo_factura_id
+        JOIN documentos.documentos d ON d.id=g.factura_documento_id
+        JOIN documentos.documentos_archivos f ON f.documento_id=d.id
+        JOIN documentos.carga_operaciones o ON o.id=q.carga_operacion_id
+        WHERE a.reserva_id=$1::uuid
+          AND a.nm_contrato AND a.nm_clase='CUSTODIA_CONTABLE'
+          AND a.confirmado_en IS NULL
+          AND a.documento_id IS NULL AND a.archivo_id IS NULL
+          AND a.contexto->>'tempId'=$3::text
+          AND a.contexto->>'tipo'='FACTURA'
+          AND (a.contexto->>'grupoFacturaId' IS NULL
+            OR a.contexto->>'grupoFacturaId'=$2::text)
+          AND q.id=$4::uuid AND q.grupo_factura_id=$2::bigint
+          AND q.carga_operacion_id=$3::bigint
+          AND q.fingerprint=$5::text
+          AND q.tipo='FACTURA' AND q.estado='CONSUMIDA'
+          AND ($10::bigint IS NULL OR q.principal_id=$10::bigint)
+          AND ($11::jsonb IS NULL OR q.contexto->'recepcion'=$11::jsonb)
+          AND q.documento_id=$6::integer
+          AND d.id=$6::integer AND d.estado='confirmado'
+          AND d.tipo_documental='FACTURA'
+          AND f.id=$7::integer AND f.version=1
+          AND f.carga_operacion_id=o.id
+          AND o.documento_id=d.id AND o.archivo_id=f.id
+          AND a.empresa_codigo=o.empresa_codigo
+          AND a.cliente_destino_id=o.cliente_destino_id
+          AND a.empresa_codigo=f.empresa_codigo
+          AND a.cliente_destino_id=f.cliente_destino_id
+          AND a.r2_bucket=o.storage_bucket
+          AND a.r2_bucket=f.storage_bucket
+          AND a.r2_key=$8::text AND a.ruta_relativa=a.r2_key
+          AND f.storage_key=a.r2_key
+          AND a.sha256=o.hash_sha256 AND a.sha256=f.hash_sha256
+          AND a.tamano_bytes=o.tamano_bytes
+          AND a.ruta_relativa=bbti_nm.nm_ruta_contable(
+            d.id,g.id,f.version,substring(a.ruta_relativa FROM '[.](pdf|png|jpg)$'))
+        RETURNING a.id`,[
+          r.reservaId,Number(facturaNm.grupoFacturaId),String(row.id),
+          facturaNm.reclamacionId,facturaNm.fingerprint,
+          documentoId,archivoId,r.key,efectivo?.actorId??null,
+          seleccionRecepcion?Number(facturaNm.principalId):null,
+          seleccionRecepcion?JSON.stringify(seleccionRecepcion):null
+        ]);
+      if(bound.length!==1)
+        throw new ConflictException('NM_CUSTODIA_CONTEXTO_NO_ACREDITADO');
+    }
     await new ArchivadoRepository(adapter(tx)).confirmar(r.reservaId,archivoId,documentoId,1);
-    this.postcommit?.registrar(documentoId,archivoId);
+    if(efectivo)await new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,efectivo.actorId,efectivo.workspaceId);
+    this.postcommit?.registrar(documentoId,archivoId,efectivo);
   }
   /** Final domain hook: canonical R2 materialization precedes commit; never runs NAS or OCR. */
+  /** Candidate transfer happens outside the final business transaction; original NAS is never reread from R2. */
+  async conVersionMaestraNm<T>(db:Executor,documentoId:number,archivoId:number,work:(plan:any)=>Promise<T>):Promise<T>{
+    const rows=await db.unsafe(`SELECT f.*,d.nm_contrato,d.tipo_documental,d.numero,d.serie,d.ruc_emisor,d.nm_grupo_origen,d.estado AS estado_documental,
+      d.cliente_abreviatura AS empresa_documental,
+      original.expediente_id AS expediente_documental,original.cliente_destino_id AS cliente_documental,
+      EXISTS(SELECT 1 FROM documentos.archivados_documentales custodia WHERE custodia.archivo_id=f.id AND custodia.confirmado_en IS NOT NULL) AS candidato_confirmado,
+      coalesce(o.tamano_bytes,(f.metadata->>'tamanoBytes')::bigint,(f.metadata->>'size')::bigint) AS bytes,
+      coalesce(o.content_type,f.metadata->>'contentType') AS documento_mime,
+      (SELECT coalesce(max(v.version),0)+1 FROM documentos.documentos_archivos v WHERE v.documento_id=d.id AND v.id<>f.id) AS siguiente_version,
+      pd.tipo_documental AS principal_tipo,pd.numero AS principal_numero
+      FROM documentos.documentos d JOIN documentos.documentos_archivos f ON f.id=$2
+      LEFT JOIN documentos.carga_operaciones o ON o.id=f.carga_operacion_id
+      LEFT JOIN LATERAL(SELECT a.expediente_id,a.cliente_destino_id FROM documentos.archivados_documentales a
+        WHERE a.documento_id=d.id AND a.nm_contrato AND a.confirmado_en IS NOT NULL ORDER BY a.version,a.id LIMIT 1) original ON true
+      LEFT JOIN documentos.grupos_factura g ON g.id=d.nm_grupo_origen
+      LEFT JOIN documentos.documentos_operativos_principales p ON p.id=g.documento_operativo_principal_id
+      LEFT JOIN documentos.documentos pd ON pd.id=p.documento_id
+      WHERE d.id=$1`,[documentoId,archivoId]);
+    const f=rows[0];
+    if(!f?.nm_contrato||!['OC','OS','GUIA_REMISION','NOTA_INGRESO'].includes(f.tipo_documental))return work(undefined);
+    if(f.tipo_documental==='NOTA_INGRESO')throw new ConflictException('NM_NI_SIN_VERSIONES');
+    if(f.estado_documental!=='confirmado')throw new ConflictException('NM_VERSION_DOCUMENTO_NO_CONFIRMADO');
+    if(f.metadata?.versionado?.accion==='AGREGADO_COMO_VERSION'&&Number(f.documento_id)===documentoId)return work(undefined);
+    if(f.candidato_confirmado||Number(f.documento_id)===documentoId&&f.es_version_actual===true)throw new ConflictException('NM_VERSION_ARCHIVO_NO_ES_CANDIDATO');
+    if(!this.habilitado()||!this.materializacion)throw new ConflictException('NM_VERSION_MATERIALIZADOR_REQUERIDO');
+    if(f.storage_provider!=='r2')throw new ConflictException('NM_VERSION_CANDIDATO_ORIGEN_NO_ACREDITADO');
+    if(Number(f.documento_id)!==documentoId){
+      const [original]=await db.unsafe('SELECT * FROM documentos.documentos WHERE id=$1',[documentoId]);
+      const [candidate]=await db.unsafe('SELECT * FROM documentos.documentos WHERE id=$1',[f.documento_id]);
+      if(!candidate)throw new ConflictException('NM_VERSION_CANDIDATO_NO_ACREDITADO');
+      exigirIdentidadVersionNm(original,candidate);
+    }
+    const [ocr]=await db.unsafe(`SELECT tipo_propuesto,metadata FROM documentos.ocr_resultados WHERE archivo_id=$1 ORDER BY id DESC LIMIT 1`,[archivoId]);
+    if(ocr){
+      const [original]=await db.unsafe('SELECT * FROM documentos.documentos WHERE id=$1',[documentoId]);
+      const validada=ocr.metadata?.validacionManual?.metadata??ocr.metadata?.metadata??{};
+      exigirIdentidadVersionNm(original,{...validada,...(ocr.tipo_propuesto?{tipoDocumental:ocr.tipo_propuesto}:{})});
+    }
+    const version=Number(f.siguiente_version);
+    const ruta=resolverMaestroNm({empresa:f.empresa_documental,tipo:f.tipo_documental,numero:f.numero,serie:f.serie,ruc:f.ruc_emisor,
+      version,extension:extensionArchivadoDesdeMime(f.documento_mime),grupoOrigenId:Number(f.nm_grupo_origen),
+      principal:{tipo:f.principal_tipo,numero:f.principal_numero}});
+    if(f.expediente_id!=null&&Number(f.expediente_id)!==Number(f.expediente_documental))throw new ConflictException('NM_VERSION_CONTEXTO_NO_ACREDITADO');
+    if(f.empresa_codigo!==f.empresa_documental||Number(f.cliente_destino_id)!==Number(f.cliente_documental))throw new ConflictException('NM_VERSION_CONTEXTO_NO_ACREDITADO');
+    return this.materializacion.conMaestroNm({...f,documento_id:documentoId,expediente_id:f.expediente_documental,version},ruta,
+      ['OC','OS'].includes(f.tipo_documental)?'MAESTRO_OC_OS':'MAESTRO_RECEPCION',work);
+  }
+  /** Link-only events plan from existing confirmed native custody, never adopt legacy physical files. */
+  async planificarGrupoConfirmadoNm(tx:Executor,grupoId:number,actorId:number,workspaceId?:number):Promise<void>{
+    if(!this.habilitado()||!Number.isSafeInteger(actorId)||actorId<=0)return;
+    const [auth]=await tx.unsafe(`SELECT min(w.id)::integer AS workspace FROM auth.usuario_workspaces w
+      JOIN documentos.grupos_factura g ON g.id=$1
+      JOIN documentos.documentos_operativos_principales p ON p.id=g.documento_operativo_principal_id
+      JOIN documentos.contenedores_operativos c ON c.id=p.contenedor_operativo_id
+      JOIN core.sistemas sistema ON sistema.id=w.sistema_id AND sistema.codigo='DOCUMENTAL' AND sistema.estado='activo'
+      WHERE w.usuario_id=$2 AND w.empresa_codigo=c.empresa_codigo AND w.cliente_destino_id=c.cliente_destino_id
+        AND w.estado='activo' AND ($3::integer IS NULL OR w.id=$3)
+        AND (w.vigencia_desde IS NULL OR w.vigencia_desde<=current_date) AND (w.vigencia_hasta IS NULL OR w.vigencia_hasta>=current_date)
+        AND bbti_nm.nm_fase_efectiva(g.origen_obligacion,g.nm_fase,g.factura_documento_id)='CON_FACTURA'`,[grupoId,actorId,workspaceId??null]);
+    if(!Number.isSafeInteger(Number(auth?.workspace))||Number(auth?.workspace)<=0)return;
+    const ids=await new ArchivadoRepository(adapter(tx)).planificarGrupoNm(grupoId,actorId,Number(auth.workspace));
+    if(!ids.length)return;
+    const archivos=await tx.unsafe(`SELECT DISTINCT a.documento_id,a.archivo_id FROM documentos.archivados_documentales a
+      JOIN bbti_nm.distribuciones_documentales d ON d.origen_archivado_uuid=a.reserva_id
+      WHERE d.id=ANY($1::uuid[]) AND a.nm_contrato AND a.confirmado_en IS NOT NULL`,[ids]);
+    for(const f of archivos)this.postcommit?.registrar(Number(f.documento_id),Number(f.archivo_id),{actorId,workspaceId:Number(auth.workspace)});
+  }
+
+  async aplicarVersionMaestraNm(tx:Executor,plan:any):Promise<void>{
+    if(!this.materializacion)throw new Error('NM_VERSION_MATERIALIZADOR_REQUERIDO');
+    const filled=await tx.unsafe(`UPDATE documentos.documentos_archivos SET expediente_id=coalesce(expediente_id,$2::bigint)
+      WHERE id=$1 AND documento_id=$3 AND version=$4 AND (expediente_id IS NULL OR expediente_id IS NOT DISTINCT FROM $2::bigint)
+      RETURNING id`,[plan.f.id,plan.f.expediente_id,plan.f.documento_id,plan.f.version]);
+    if(filled.length!==1)throw new ConflictException('NM_VERSION_CONTEXTO_CAS');
+    await this.materializacion.aplicarMaestroNm(tx,plan);
+  }
+
   async registrarDocumentoConfirmado(tx: Executor, documentoId: number, actorId: number | null,
-    origen: string, archivoId?:number): Promise<void> {
+    origen: string, archivoId?:number,workspaceId?:number): Promise<void> {
     if (!this.habilitado()) return;
     const cuentaActual=this.config.get<string>('R2_ACCOUNT_ID')||this.config.get<string>('CLOUDFLARE_ACCOUNT_ID')||null;
     const files = await tx.unsafe(`SELECT f.*,d.tipo_documental,d.numero,d.serie,d.ruc_emisor,d.fecha_emision::text AS fecha_emision_documental,d.metadata AS documento_metadata,
@@ -146,13 +336,19 @@ export class ArchivadoDocumentalService {
           AND empresa_codigo=$4 AND cliente_destino_id=$5 AND expediente_id IS NOT DISTINCT FROM $6::bigint
           AND r2_bucket=$7 AND r2_key=$8 AND sha256=$9`,
         [f.id,f.documento_id,f.version,f.empresa_codigo,f.cliente_destino_id,f.expediente_id??null,f.storage_bucket,f.storage_key,f.hash_sha256]);
-      if(bound.length===1){this.postcommit?.registrar(documentoId,Number(f.id));continue;}
+      if(bound.length===1){if(actorId)await (['VERSION_ACEPTADA','VERSION_REPLAY'].includes(origen)
+        ?new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId,Number(f.id))
+        :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId));
+      this.postcommit?.registrar(documentoId,Number(f.id),actorId?{actorId,workspaceId}:undefined);continue;}
       if(f.metadata?.archivadoReserva){
         // TMP owns the final association commit and confirms the same reservation after V2 integration.
         if(Number(f.version)===1&&f.origen_archivo==='TEMP_DOCUMENTAL')continue;
         await new ArchivadoRepository(adapter(tx)).confirmar(f.metadata.archivadoReserva.reservaId,
           Number(f.id),Number(f.documento_id),Number(f.version));
-        this.postcommit?.registrar(documentoId,Number(f.id));
+        if(actorId)await (['VERSION_ACEPTADA','VERSION_REPLAY'].includes(origen)
+        ?new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId,Number(f.id))
+        :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId));
+      this.postcommit?.registrar(documentoId,Number(f.id),actorId?{actorId,workspaceId}:undefined);
         continue;
       }
       const bloquear = async (motivo: string) => { await tx.unsafe(`UPDATE documentos.documentos_archivos
@@ -230,12 +426,18 @@ export class ArchivadoDocumentalService {
         banco:validated.banco,numeroOperacion:validated.numeroOperacion,
         tipo:f.tipo_documental,numero:f.numero==null?undefined:String(f.numero),serie:f.serie??undefined,
         ruc:f.ruc_emisor??undefined,principal,version:Number(f.version),
+        grupoFacturaId:principal?.tipo==='OC'||principal?.tipo==='OS'
+          ? Number(padres[0].grupo_id)
+          : undefined,
         extension:extensionArchivadoDesdeMime(f.documento_mime)});
       if(n.estado==='BLOQUEADO'){await bloquear(n.motivo);continue;}
       if(f.metadata?.archivadoNuevo===true && f.storage_key!==n.rutaRelativa){
         if(!this.materializacion)throw new Error('ARCHIVADO_MATERIALIZADOR_REQUERIDO');
         await this.materializacion.ejecutar(tx,f,n,{anio:Number(periodo.anio),mes:Number(periodo.mes)},ordenPagoId);
-        this.postcommit?.registrar(documentoId,Number(f.id));
+        if(actorId)await (['VERSION_ACEPTADA','VERSION_REPLAY'].includes(origen)
+        ?new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId,Number(f.id))
+        :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId));
+      this.postcommit?.registrar(documentoId,Number(f.id),actorId?{actorId,workspaceId}:undefined);
         continue;
       }
       const tardio=f.metadata?.archivadoNuevo===true && f.storage_key!==n.rutaRelativa;
@@ -259,7 +461,10 @@ export class ArchivadoDocumentalService {
         throw error;
       }
       await repo.confirmar(reservaId,Number(f.id),Number(f.documento_id),Number(f.version));
-      this.postcommit?.registrar(documentoId,Number(f.id));
+      if(actorId)await (['VERSION_ACEPTADA','VERSION_REPLAY'].includes(origen)
+        ?new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId,Number(f.id))
+        :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId));
+      this.postcommit?.registrar(documentoId,Number(f.id),actorId?{actorId,workspaceId}:undefined);
     }
   }
 

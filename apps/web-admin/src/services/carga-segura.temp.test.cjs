@@ -83,3 +83,27 @@ test('listado conserva contexto a través de envelopes HTTP anidados',async()=>{
   h.api.get=async()=>({data:payload});assert.equal((await h.listarFacturasTempCompras(ctx))[0].tempId,50);
  }
 });
+
+test('C06 persists founder and individual Guide selection before OCR, and recovers them without browser identity',async()=>{
+ const h=harness(),recepcion={grupoFundadorId:210,reclamacionId:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',guias:[{grupoFacturaId:212,documentoId:802},{grupoFacturaId:210,documentoId:801}]};
+ h.row.comprasFactura={expedienteId:118,documentoBaseId:10};
+ const context={tipoDocumental:'FACTURA',expedienteId:118,documentoBaseId:10,recepcion};
+ const result=await h.cargarTemporalCompras(new File(['invoice'],'invoice.pdf'),context);
+ const draft=h.calls.findIndex(c=>c[0]==='post'&&c[2]?.borradorDocumental),ocr=h.calls.findIndex(c=>c[1].endsWith('procesar-ocr'));
+ assert.ok(draft>=0&&draft<ocr);assert.equal(h.row.borradorDocumental.recepcion.grupoFundadorId,210);
+ assert.equal(result.recepcion.guias[0].documentoId,801);
+ h.values.clear();const restored=await h.recuperarTemporalCompras({tipoDocumental:'FACTURA',expedienteId:118,documentoBaseId:10},50);
+ assert.equal(restored.recepcion.grupoFundadorId,210);assert.equal(restored.recepcion.reclamacionId,recepcion.reclamacionId);
+ await h.validarTemporalCompras(restored,{expedienteId:118,documentoBaseId:10,tipoRelacion:'adjunto_factura',esPrincipal:false,metadata:{numero:'0001',fechaEmision:'2026-01-01'}});
+ assert.equal(h.calls.at(-1)[2].confirmacionDocumental.recepcion.grupoFundadorId,210);
+ assert.equal(h.calls.filter(c=>c[1].endsWith('procesar-ocr')).length,1);
+});
+test('C06 refuses replacing a persisted reception selection and never applies to a principal upload',async()=>{
+ const h=harness(),r={grupoFundadorId:210,reclamacionId:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',guias:[]};
+ h.row.comprasFactura={expedienteId:118,documentoBaseId:10};
+ const file=new File(['invoice'],'invoice.pdf'),ctx={tipoDocumental:'FACTURA',expedienteId:118,documentoBaseId:10,recepcion:r};
+ await h.cargarTemporalCompras(file,ctx);
+ await assert.rejects(h.cargarTemporalCompras(file,{...ctx,recepcion:{...r,grupoFundadorId:211}}),/otra selección/);
+ const fresh=harness();await assert.rejects(fresh.cargarTemporalCompras(file,{tipoDocumental:'OC',expedienteId:118,recepcion:r}),/requiere Factura/);
+ assert.equal(fresh.calls.length,0);
+});

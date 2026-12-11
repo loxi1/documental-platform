@@ -61,6 +61,22 @@ export function mapSecureUploadSuccess(payload: unknown): {
 
   const kind = readString(source, 'kind');
 
+  if (kind === 'NM_ALMACEN') {
+    const actions=['RECUPERAR','CANCELADA','CONSULTAR_VINCULAR','RECUPERAR_DOCUMENTO','CONCILIAR_SIN_PUT','CONTINUAR_MISMA_OPERACION'];
+    const accion=readString(source,'accion'),operacionId=readPositiveId(source,'operacionId');
+    const grupoFacturaId=readPositiveId(source,'grupoFacturaId'),actorOriginalId=readPositiveId(source,'actorOriginalId');
+    const revision=Number(source.revision);
+    if (!accion || !actions.includes(accion) || !operacionId || !grupoFacturaId || !actorOriginalId ||
+      !Number.isSafeInteger(revision) || revision<0 || typeof source.nuevoDocumento!=='boolean' ||
+      typeof source.requiereReconciliacion!=='boolean' || typeof source.estadoTransporte!=='string') throw new Error('Respuesta NM inválida');
+    const optionalId=(key:string)=>{ if(source[key]==null)return null;const id=readPositiveId(source,key);if(!id)throw new Error('Identidad NM inválida');return id; };
+    const documentoId=optionalId('documentoId'),archivoId=optionalId('archivoId');
+    if ((documentoId===null)!==(archivoId===null) || source.nuevoDocumento && (!documentoId || !archivoId)) throw new Error('Resultado NM incompleto');
+    return {status:source.nuevoDocumento?HttpStatus.CREATED:HttpStatus.OK,data:{kind:'NM_ALMACEN',accion,operacionId,cargaOperacionId:operacionId,
+      documentoId,archivoId,grupoFacturaId,guiaDocumentoId:optionalId('guiaDocumentoId'),actorOriginalId,revision,
+      estadoTransporte:source.estadoTransporte,requiereReconciliacion:source.requiereReconciliacion,nuevoDocumento:source.nuevoDocumento}};
+  }
+
   if (kind === 'CREATED') {
     const documentoId = readPositiveId(source, 'documentoId');
     const archivoId = readPositiveId(source, 'archivoId');

@@ -63,7 +63,7 @@ describe('Confirmación Guía/NI efectiva → reserva independiente → material
   await work();
   expect(events.indexOf('DURABLE_COMMIT')).toBeLessThan(events.indexOf('COPY'));expect(events.indexOf('COPY')).toBeLessThan(events.indexOf('FUNCTIONAL_COMMIT'));expect(events.at(-1)).toBe('NAS');
   const key=storage.copyObject.mock.calls[0][0].destinationKey;
-  expect(key).toBe('documentos/2026/03/BBTEC/OC_002968__'+(tipo==='GUIA_REMISION'?'GUIA_TG01-0030634_20508179031':'NOTA_INGRESO_0000003257')+'.pdf');expect(connection.release).toHaveBeenCalledTimes(1);
+  expect(key).toBe('documentos/2026/03/BBTEC/OC_002968_161__'+(tipo==='GUIA_REMISION'?'GUIA_TG01-0030634_20508179031':'NOTA_INGRESO_0000003257')+'.pdf');expect(connection.release).toHaveBeenCalledTimes(1);
  });
 });
 describe('Ruta SMB segura coincide con los nombres aprobados y formatos OP',()=>{

@@ -17,8 +17,8 @@ export const CARGA_SEGURA_MULTER_OPTIONS: MulterOptions = {
   limits: {
     fileSize: CARGA_SEGURA_HTTP_MAX_FILE_SIZE_BYTES,
     files: CARGA_SEGURA_HTTP_MAX_FILES,
-    fields: 8,
-    parts: 10,
+    fields: 11,
+    parts: 13,
     fieldSize: CARGA_SEGURA_HTTP_MAX_METADATA_BYTES,
   },
   preservePath: false,

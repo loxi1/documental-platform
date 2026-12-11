@@ -183,6 +183,32 @@ function documentoCompacto(
   return nestedRecord(filaFactura(item), key);
 }
 
+function notasIngresoContables(item: RevisionContableItem): UnknownRecord[] {
+  const fila = filaFactura(item);
+  if (isOrdenPagoRow(item)) {
+    const legacy = documentoCompacto(item, "notaIngreso");
+    return legacy ? [legacy] : [];
+  }
+  // Prefer an explicit collection; do not fall back from an authoritative empty array.
+  const coleccion = Array.isArray(fila?.notasIngreso) ? fila.notasIngreso
+    : Array.isArray(fila?.documentos) ? fila.documentos : null;
+  if (coleccion === null) {
+    const legacy = documentoCompacto(item, "notaIngreso");
+    return legacy ? [legacy] : [];
+  }
+  const unicas = new Map<string, UnknownRecord>();
+  for (const value of coleccion) {
+    const doc = asRecord(value);
+    if (!doc) continue;
+    const tipo = String(pick(doc.tipoDocumental, doc.tipo_documental, "")).toUpperCase();
+    const id = pick(doc.documentoId, doc.documento_id, null);
+    if (tipo !== "NOTA_INGRESO" || !["string", "number"].includes(typeof id) ||
+      !Number.isSafeInteger(Number(id)) || Number(id) <= 0) continue;
+    unicas.set(String(id), doc);
+  }
+  return [...unicas.values()];
+}
+
 function documentosRelacionados(item: RevisionContableItem): UnknownRecord[] {
   const record = itemRecord(item);
   const raw = pick(
@@ -451,11 +477,6 @@ function documentoIdentidad(doc: UnknownRecord | null) {
   return label || null;
 }
 
-function notaIngresoIdentidad(item: RevisionContableItem) {
-  const doc = documentoCompacto(item, "notaIngreso");
-  return documentoIdentidad(doc);
-}
-
 function guiaIdentidad(item: RevisionContableItem) {
   const doc = documentoCompacto(item, "guia");
   return documentoIdentidad(doc);
@@ -632,7 +653,7 @@ function buildSearchText(item: RevisionContableItem) {
     fechaEmision(item),
     montoFactura(item),
     guiaIdentidad(item),
-    notaIngresoIdentidad(item),
+    ...notasIngresoContables(item).map(documentoIdentidad),
     pagoBanco(item),
     pagoOperacion(item),
     revisionContableLabel(item),
@@ -1023,12 +1044,8 @@ export default function RevisionContablePage() {
                         : null;
 
                     const guiaDoc = documentoCompacto(item, "guia");
-                    const notaIngresoDoc = documentoCompacto(
-                      item,
-                      "notaIngreso",
-                    );
                     const guia = guiaIdentidad(item);
-                    const notaIngreso = notaIngresoIdentidad(item);
+                    const notasIngreso = notasIngresoContables(item);
 
                     const facturaArchivo = facturaArchivoId(item);
                     const principalArchivo = principalArchivoId(item);
@@ -1058,8 +1075,6 @@ export default function RevisionContablePage() {
                       : facturaNumero(item);
 
                     const guiaArchivo = documentoArchivoId(guiaDoc);
-                    const notaIngresoArchivo =
-                      documentoArchivoId(notaIngresoDoc);
 
                     const facturaTitle = `Factura ${[
                       facturaSerie(item),
@@ -1073,9 +1088,6 @@ export default function RevisionContablePage() {
                     )}`;
 
                     const guiaTitle = guia ? `Guía ${guia}` : "Guía";
-                    const notaIngresoTitle = notaIngreso
-                      ? `Nota de ingreso ${notaIngreso}`
-                      : "Nota de ingreso";
 
                     const openPreview = (
                       archivoId: string | number,
@@ -1185,13 +1197,18 @@ export default function RevisionContablePage() {
                         </td>
 
                         <td className="px-3 py-2.5">
-                          {notaIngreso ? (
-                            <DocumentoPreviewCell
-                              archivoId={notaIngresoArchivo}
-                              line1={notaIngreso}
-                              title={notaIngresoTitle}
-                              onPreview={openPreview}
-                            />
+                          {notasIngreso.length ? (
+                            <div className="space-y-1">
+                              {notasIngreso.map((ni, index) => (
+                                <DocumentoPreviewCell
+                                  key={String(pick(ni.documentoId, ni.documento_id, index))}
+                                  archivoId={documentoArchivoId(ni)}
+                                  line1={documentoIdentidad(ni) ?? "Nota de ingreso"}
+                                  title={`Nota de ingreso ${documentoIdentidad(ni) ?? ""}`}
+                                  onPreview={openPreview}
+                                />
+                              ))}
+                            </div>
                           ) : (
                             <span className="text-muted-foreground">—</span>
                           )}

@@ -1253,6 +1253,8 @@ const accionesComprasSimplificadas = formularioContexto === "COMPRAS" &&
             <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
               Validación visual documental
             </p>
+            {formularioContexto === 'COMPRAS' && getRecord(parseMaybeJson(resultado), 'recepcion') &&
+              <p className="text-sm font-medium">Regularizar Factura de la recepción seleccionada · conservar Guías y NI vinculadas</p>}
             <h2 className="mt-1 max-w-5xl break-words text-lg font-semibold text-slate-950 dark:text-slate-100">
               {esModoVersionDocumentoExistente
                 ? "Validar nueva versión"
@@ -1637,7 +1639,13 @@ const accionesComprasSimplificadas = formularioContexto === "COMPRAS" &&
                   onClick={onClose}
                   className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:hover:bg-slate-900"
                 >
-                  {accionesAlmacenSimplificadas ? "Cerrar" : accionesComprasSimplificadas || formularioContexto === "FINANZAS" ? "Cancelar" : "Cancelar / Cerrar"}
+                  {accionesAlmacenSimplificadas
+                    ? tipoDocumentoNormalizado === "NOTA_INGRESO"
+                      ? "Cancelar"
+                      : "Cerrar"
+                    : accionesComprasSimplificadas || formularioContexto === "FINANZAS"
+                      ? "Cancelar"
+                      : "Cancelar / Cerrar"}
                 </button>
                 {!duplicadoDetails ? (
                   <>
@@ -1658,7 +1666,7 @@ const accionesComprasSimplificadas = formularioContexto === "COMPRAS" &&
                       disabled={actionsDisabled || submittingAction !== null}
                       className="inline-flex h-9 items-center justify-center rounded-lg bg-slate-950 px-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white"
                     >
-                      {submittingAction === "confirm" ? "Confirmando..." : "Guardar y confirmar"}
+                      {submittingAction === "confirm" ? "Confirmando..." : formularioContexto === "ALMACEN" && String(form.tipoDocumental).toUpperCase() === "NOTA_INGRESO" ? "Guardar" : "Guardar y confirmar"}
                     </button>
                   </>
                 ) : null}

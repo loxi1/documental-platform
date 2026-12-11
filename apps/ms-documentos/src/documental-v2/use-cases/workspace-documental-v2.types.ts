@@ -1,3 +1,4 @@
+import type { RelacionGuiaNiProyectada } from '../grupo-factura-documento.repository';
 import type {
   ContenedorOperativoRow,
   DocumentoOperativoPrincipalRow,
@@ -41,6 +42,8 @@ export type GrupoFacturaDocumentoWorkspaceV2 = EntidadWorkspaceV2<
 
 export type GrupoFacturaWorkspaceV2 = EntidadWorkspaceV2<GrupoFacturaCompatibilidadView, GrupoFacturaRow> & {
   documentos: GrupoFacturaDocumentoWorkspaceV2[];
+  relacionesGuiaNi?: RelacionGuiaNiProyectada[];
+  consultaGuiaNi?: 'COMPLETA';
 };
 
 export type AdjuntosNoClasificadosWorkspaceV2 = EntidadWorkspaceV2<

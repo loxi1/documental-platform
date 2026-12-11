@@ -35,7 +35,8 @@ describe('Corrección comercial V1/V2 (mocks; no acredita atomicidad PostgreSQL)
   ])('matriz %s/%s -> %s (%s)', async (v1,v2,requested,tipo,changeV2) => {
     const { calls } = setup(v1,v2,tipo);
     const result = await new DocumentosRepository().actualizarDocumentoManual(10, input(requested,tipo), 1, scope);
-    expect(result.ruc_emisor).toBe(requested);
+    expect(result).not.toBeNull();
+    expect(result!.ruc_emisor).toBe(requested);
     const updates = calls.filter(c => c.q.startsWith('UPDATE documentos.documentos_operativos_principales'));
     expect(updates).toHaveLength(changeV2 ? 1 : 0);
     if (changeV2) expect(updates[0].values.slice(0,3)).toEqual([[A,B,C].indexOf(requested)+1, requested, requested]);

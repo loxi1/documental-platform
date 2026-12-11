@@ -20,6 +20,7 @@ const factura = (overrides: Record<string, any> = {}) => ({
   ruc_emisor: '20123456789',
   documentos: [],
   revision_contable: { estado: 'PENDIENTE' },
+  estadoRegularizacion: 'REGULARIZADO',
   ...overrides,
 });
 

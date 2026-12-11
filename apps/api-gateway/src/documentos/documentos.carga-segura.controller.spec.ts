@@ -8,7 +8,7 @@ jest.mock(
 );
 
 import { HttpException, HttpStatus } from '@nestjs/common';
-import axios, { AxiosError } from 'axios';
+import axios, { AxiosError, AxiosHeaders } from 'axios';
 
 import { SECURE_UPLOAD } from './carga-segura.contract';
 import { DocumentosGatewayController } from './documentos.controller';
@@ -132,7 +132,7 @@ function axiosError(status: number, data: unknown): AxiosError<unknown> {
       status,
       statusText: 'Error',
       headers: {},
-      config: { headers: {} },
+      config: { headers: new AxiosHeaders() },
       data,
     },
   );

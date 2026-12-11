@@ -178,3 +178,11 @@ test('revoked production decision or failed audit cannot issue DELETE',async()=>
   await assert.rejects(()=>s.procesarUno('BBTI',1));assert(!f.events.includes('delete'));
  }
 });
+
+for(const cls of ['MAESTRO_OC_OS','MAESTRO_RECEPCION'])test('master '+cls+' remains NAS available without inheriting accounting DELETE',async()=>{
+ const f=fixture({enabled:true,row:{nm_contrato:true,nm_clase:cls,nm_delete_autorizacion_id:null,reserva_id:'5e53a1b2-a0c5-4afc-a4e6-837a69bb4301'}});
+ f.repo.claseMaestraDeleteAutorizada=async()=>false;
+ f.repo.suspenderMaestroSinDelete=async(row,lease)=>{assert(f.events.includes('nas-durable'));assert.equal(row.nm_clase,cls);assert.equal(lease.id,row.id);f.events.push('master-suspended')};
+ assert.equal(await f.service().procesarUno('BBTI',1),'NAS_VERIFICADO_DELETE_DESHABILITADO');
+ assert(f.events.includes('master-suspended'));assert(!f.events.includes('delete'));assert(!f.events.includes('intent-durable'));assert(!f.events.includes('complete'));
+});

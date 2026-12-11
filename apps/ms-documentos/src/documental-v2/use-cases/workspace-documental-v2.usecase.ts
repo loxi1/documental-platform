@@ -94,6 +94,11 @@ export class WorkspaceDocumentalV2UseCase {
       ...gruposFacturaPersistidos,
     ];
 
+    await this.proyectarRelacionesGuiaNi(gruposFactura, {
+      expedienteId: id, empresa: compatibilidad.contenedorOperativo.empresaCodigo,
+      clienteDestinoId: Number(compatibilidad.contenedorOperativo.clienteDestinoId),
+    });
+
     const adjuntosNoClasificados = await Promise.all(
       compatibilidad.adjuntosNoClasificados.map((adjunto) => this.mapAdjuntoNoClasificado(adjunto)),
     );
@@ -320,8 +325,11 @@ export class WorkspaceDocumentalV2UseCase {
 
         if (grupo.origenObligacion === 'FACTURA') {
           return (
-            grupo.facturaDocumentoId != null &&
-            !facturasYaIncluidas.has(Number(grupo.facturaDocumentoId))
+            (grupo.facturaDocumentoId != null && !facturasYaIncluidas.has(Number(grupo.facturaDocumentoId))) ||
+            (grupo.facturaDocumentoId == null && ['RESERVADA','SIN_FACTURA'].includes(grupo.nmFase ?? '') &&
+              ['OC','OS'].includes(principal.tipoPrincipal) && principal.estado === 'activo' && principal.esPrincipalActivo &&
+              Number(grupo.documentoOperativoPrincipalId) === Number(principal.id) &&
+              Number(principal.contenedorOperativoId) === contenedorOperativoId && expedienteV1IdPersistido === expedienteId)
           );
         }
 
@@ -370,11 +378,12 @@ export class WorkspaceDocumentalV2UseCase {
     principal: DocumentoOperativoPrincipalRow,
     expedienteId: number,
   ): Promise<GrupoFacturaWorkspaceV2 | null> {
-    if (grupo.origenObligacion !== 'FACTURA' || grupo.facturaDocumentoId == null) {
+    if (grupo.origenObligacion !== 'FACTURA' || (grupo.facturaDocumentoId == null &&
+      !(['RESERVADA','SIN_FACTURA'].includes(grupo.nmFase ?? '') && ['OC','OS'].includes(principal.tipoPrincipal)))) {
       return null;
     }
 
-    const factura = await this.documentosExistentes.buscarPorId(Number(grupo.facturaDocumentoId));
+    const factura = grupo.facturaDocumentoId == null ? null : await this.documentosExistentes.buscarPorId(Number(grupo.facturaDocumentoId));
 
     const documentos = await this.mapGrupoFacturaDocumentosPersistidos(
       Number(grupo.id),
@@ -383,10 +392,10 @@ export class WorkspaceDocumentalV2UseCase {
     );
 
     const vista: GrupoFacturaCompatibilidadView = {
-      facturaDocumentoId: Number(grupo.facturaDocumentoId),
+      facturaDocumentoId: grupo.facturaDocumentoId == null ? null : Number(grupo.facturaDocumentoId),
       documentoOperativoPrincipalDocumentoId: Number(principal.documentoId),
       estado: 'pendiente_revision',
-      metadata: this.buildMetadataGrupoFacturaPersistido(grupo, factura),
+      metadata: { ...this.buildMetadataGrupoFacturaPersistido(grupo, factura), nmFase: grupo.nmFase ?? null },
       documentos: documentos.map((documento) => documento.vista),
       origen: {
         modelo: 'V1',
@@ -582,36 +591,70 @@ export class WorkspaceDocumentalV2UseCase {
   }
 
 
+  private async proyectarRelacionesGuiaNi(
+    grupos: GrupoFacturaWorkspaceV2[],
+    contexto: { expedienteId: number; empresa: string; clienteDestinoId: number },
+  ): Promise<void> {
+    const grupoIds = grupos.map(g => Number(g.persistido?.id)).filter(id => Number.isSafeInteger(id) && id > 0);
+    // Errors propagate: an incomplete query must never look like an accredited absence.
+    const relaciones = await this.grupoFacturaDocumentos.listarRelacionesGuiaNi({ ...contexto, grupoIds });
+    for (const grupo of grupos) {
+      const propias = relaciones.filter(r => Number(r.grupoFacturaId) === Number(grupo.persistido?.id));
+      grupo.relacionesGuiaNi = propias;
+      grupo.consultaGuiaNi = 'COMPLETA';
+      const vistos = new Set(grupo.documentos.map(d => Number(d.vista.documentoId)));
+      for (const relacion of propias) {
+        const ni = relacion.documento;
+        if (relacion.estado !== 'EXPLICITA' || !ni || vistos.has(Number(ni.documentoId))) continue;
+        vistos.add(Number(ni.documentoId));
+        grupo.documentos.push(this.wrap<GrupoFacturaDocumentoCompatibilidadView, GrupoFacturaDocumentoRow>({
+          documentoId: Number(ni.documentoId), tipoRelacion: 'adjunto_nota_ingreso', estado: 'activo',
+          metadata: { procedencia: 'DERIVADA_GUIA_NI', guiaDocumentoId: Number(relacion.guiaDocumentoId),
+            relacionGuiaNiId: Number(relacion.relacionGuiaNiId),
+            compatibilidad: { origen: 'V2', grupoFacturaDocumentoId: null,
+              grupoFacturaId: Number(grupo.persistido!.id), tipoRelacion: 'adjunto_nota_ingreso', documentoV1: ni } },
+          origen: { modelo: 'V1', expedienteId: contexto.expedienteId, modo: 'lectura',
+            tipoDocumentalV1: 'NOTA_INGRESO', tipoRelacionV1: 'guia_ni_oc_os' },
+        }, null));
+      }
+    }
+  }
+
   private async mapGrupoFacturaDocumentosPersistidos(
     grupoFacturaId: number | null,
     documentosCompatibilidad: GrupoFacturaDocumentoWorkspaceV2[],
     expedienteId: number,
   ): Promise<GrupoFacturaDocumentoWorkspaceV2[]> {
-    if (!grupoFacturaId) return documentosCompatibilidad;
+    if (!grupoFacturaId) return documentosCompatibilidad.filter(d => d.vista.estado !== 'anulado');
 
     const persistidos = await this.grupoFacturaDocumentos.listarPorGrupoFactura(grupoFacturaId);
-    const documentosCompatibilidadIds = new Set(
-      documentosCompatibilidad
-        .map((documento) => {
-          const persistidoDocumentoId = documento.persistido?.documentoId;
-          const vistaDocumentoId = documento.vista?.documentoId;
 
-          return Number(persistidoDocumentoId ?? vistaDocumentoId);
-        })
-        .filter((documentoId) => Number.isInteger(documentoId) && documentoId > 0),
+    // La pertenencia persistida del grupo solicitado prevalece
+    // sobre cualquier representación de compatibilidad.
+    const documentosPersistidosIds = new Set(
+      persistidos.map((documento) => Number(documento.documentoId)),
     );
 
-    const soloPersistidosV2 = persistidos.filter(
-      (documento) => !documentosCompatibilidadIds.has(Number(documento.documentoId)),
-    );
+    const documentosCompatibilidadSinPertenencia =
+      documentosCompatibilidad.filter(
+        (documento) =>
+          documento.persistido == null &&
+          documento.vista.estado !== 'anulado' &&
+          !documentosPersistidosIds.has(Number(documento.vista.documentoId)),
+      );
 
     const documentosPersistidos = await Promise.all(
-      soloPersistidosV2.map((documento) =>
+      // Keep all IDs above as tombstones against legacy fallback, but expose
+      // only active memberships. The repository retains history for C06/audit.
+      persistidos.filter(documento => documento.estado === 'activo').map((documento) =>
         this.mapGrupoFacturaDocumentoPersistido(documento, expedienteId),
       ),
     );
 
-    return [...documentosCompatibilidad, ...documentosPersistidos];
+    return [
+      ...documentosCompatibilidadSinPertenencia,
+      ...documentosPersistidos,
+    ];
   }
 
   private async mapGrupoFacturaDocumentoPersistido(

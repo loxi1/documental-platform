@@ -1,24 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Boxes, FileCheck2 } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getWorkspaceDocumentalV2 } from "@/services/documental-v2-workspace";
 import {
   entityPersistencia,
-  getContexto,
-  getContextoEmpresaCodigo,
   getEstado,
   getGrupoDocumentoPrincipalDocumentoId,
   getGrupoFacturaDocumentoId,
-  getGrupoFacturaId,
   getGrupoFacturaLabel,
+  getGrupoNmFase,
+  formatDate,
+  formatMoney,
   getGrupoFacturaPersistidoId,
   getGrupoFecha,
   getGrupoImporte,
@@ -191,10 +190,16 @@ export function AlmacenGrupoFacturaOperativoPanel({
   expedienteId,
   grupoFacturaId = null,
   modo = "ver",
+  renderAccionesDocumento,
 }: {
   expedienteId: string | number;
   grupoFacturaId?: string | number | null;
   modo?: "ver" | "editar";
+  renderAccionesDocumento?: (
+    documentoId: string,
+    tipo: "PRINCIPAL" | "FACTURA",
+    grupoId: string,
+  ) => ReactNode;
 }) {
   const workspaceQuery = useQuery({
     queryKey: ["almacen-workspace-v2", String(expedienteId)],
@@ -203,10 +208,13 @@ export function AlmacenGrupoFacturaOperativoPanel({
   });
 
   const workspace = workspaceQuery.data;
-  const contexto = workspace ? getContexto(workspace) : null;
   const grupos = useMemo(() => (workspace ? getGruposFactura(workspace) : []), [workspace]);
   const gruposPersistidos = useMemo(
-    () => grupos.filter((grupo) => Boolean(getGrupoFacturaPersistidoId(grupo))),
+    () => grupos.filter(
+      (grupo) =>
+        Boolean(getGrupoFacturaPersistidoId(grupo)) &&
+        getGrupoNmFase(grupo) !== "RESERVADA",
+    ),
     [grupos],
   );
 
@@ -230,10 +238,7 @@ export function AlmacenGrupoFacturaOperativoPanel({
   if (workspaceQuery.isLoading) {
     return (
       <Card>
-        <CardHeader className="pb-2">
-          <CardTitle>Recepción documentaria</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="grid gap-3 pt-6 md:grid-cols-2">
           <Skeleton className="h-20 w-full" />
           <Skeleton className="h-20 w-full" />
         </CardContent>
@@ -244,10 +249,7 @@ export function AlmacenGrupoFacturaOperativoPanel({
   if (workspaceQuery.isError || !workspace) {
     return (
       <Card className="border-amber-500/30 bg-amber-500/5">
-        <CardHeader className="pb-2">
-          <CardTitle>Recepción documentaria</CardTitle>
-        </CardHeader>
-        <CardContent className="text-sm text-muted-foreground">
+        <CardContent className="pt-6 text-sm text-muted-foreground">
           No se pudo consultar la trazabilidad documental. Vuelva a intentar antes de adjuntar Guía o Nota de ingreso.
         </CardContent>
       </Card>
@@ -256,68 +258,126 @@ export function AlmacenGrupoFacturaOperativoPanel({
 
   return (
     <Card>
-      <CardHeader className="pb-2">
-        <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-          <div>
-            <CardTitle>Recepción documentaria</CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Consulta OC/OS y factura para adjuntar Guía o Nota de ingreso.
-            </p>
-          </div>
-          <Badge variant="outline">
-            {getContextoEmpresaCodigo(contexto) || "Empresa"}
-          </Badge>
-        </div>
-      </CardHeader>
       <CardContent className="space-y-3">
         {grupoSolicitado && !gruposVisibles.length ? (
           <div className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-            No se pudo resolver la factura solicitada. No se mostrarán otros
+            No se pudo resolver el grupo documental solicitado. No se mostrarán otros
             grupos del expediente.
           </div>
         ) : gruposVisibles.length ? (
           gruposVisibles.map((grupo, index) => {
             const grupoFacturaId = getGrupoFacturaPersistidoId(grupo);
-            const facturaDocumentoId = getGrupoFacturaDocumentoId(grupo) ?? getGrupoFacturaId(grupo);
+            const facturaDocumentoId = getGrupoFacturaDocumentoId(grupo);
             const principalDocumentoId = getGrupoDocumentoPrincipalDocumentoId(grupo);
             const estadoPersistencia = entityPersistencia(grupo) ?? "persistido";
             const principalOperativo = msiiPrincipalGrupoLabel(workspace, principalDocumentoId);
             const facturaOperativa = msiiFacturaGrupoLabel(workspace, facturaDocumentoId, getGrupoFacturaLabel(grupo));
+            const principal = msiiFindRecordById(workspace, principalDocumentoId);
+            const sinFactura =
+              facturaDocumentoId === null &&
+              getGrupoNmFase(grupo) === "SIN_FACTURA";
 
             return (
-              <div key={String(grupoFacturaId ?? index)} className="rounded-xl border bg-muted/10 p-4">
-                <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                  <div className="min-w-0 space-y-2">
+              <div key={String(grupoFacturaId ?? index)} className="space-y-3">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div className="min-w-0 space-y-2 rounded-xl border bg-muted/10 p-4">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Boxes className="h-4 w-4 text-muted-foreground" />
-                      <h3 className="font-semibold">{facturaOperativa}</h3>
-                    </div>
+  <Boxes className="h-4 w-4 text-muted-foreground" />
+  <h3 className="font-semibold">{principalOperativo}</h3>
+</div>
 
-                    <div className="grid gap-2 text-sm text-muted-foreground md:grid-cols-2 xl:grid-cols-4">
-                      <div>
-                        <span className="block text-xs font-medium uppercase">OC / OS</span>
-                        <span className="text-foreground">{principalOperativo}</span>
-                      </div>
+                    <div className="grid gap-2 text-sm text-muted-foreground sm:grid-cols-2">
                       <div>
                         <span className="block text-xs font-medium uppercase">Proveedor</span>
-                        <span className="text-foreground">{getGrupoProveedor(grupo)}</span>
+                        <span className="text-foreground">{msiiDeepValue(principal, [
+                          "proveedorNombre", "proveedor_nombre",
+                          "razonSocialProveedor", "razonSocialEmisor",
+                          "proveedor", "razonSocial",
+                        ]) || "—"}</span>
                       </div>
                       <div>
                         <span className="block text-xs font-medium uppercase">RUC</span>
-                        <span className="text-foreground">{getGrupoRucProveedor(grupo)}</span>
+                        <span className="text-foreground">{msiiDeepValue(principal, [
+                          "proveedorRuc", "proveedor_ruc",
+                          "rucProveedor", "ruc_proveedor", "rucEmisor",
+                        ]) || "—"}</span>
                       </div>
                       <div>
                         <span className="block text-xs font-medium uppercase">Fecha</span>
-                        <span className="text-foreground">{getGrupoFecha(grupo)}</span>
+                        <span className="text-foreground">{formatDate(msiiDeepValue(principal, [
+                          "fechaEmision", "fecha_emision", "fecha",
+                        ]))}</span>
+                      </div>
+                      <div>
+                        <span className="block text-xs font-medium uppercase">Importe</span>
+                        <span className="text-foreground">{formatMoney(
+                          msiiDeepValue(principal, [
+                            "montoTotal", "monto_total",
+                            "importeTotal", "importe_total", "monto",
+                          ]),
+                          msiiDeepValue(principal, ["moneda"]),
+                        )}</span>
                       </div>
                     </div>
+                    {principalDocumentoId != null
+                      ? renderAccionesDocumento?.(
+                          String(principalDocumentoId),
+                          "PRINCIPAL",
+                          String(grupoFacturaId),
+                        )
+                      : null}
+                  </div>
+
+                  {facturaDocumentoId !== null ? (
+                    <div className="min-w-0 space-y-2 rounded-xl border bg-muted/10 p-4">
+                      <div className="flex flex-wrap items-center gap-2">
+  <Boxes className="h-4 w-4 text-muted-foreground" />
+  <h3 className="font-semibold">{facturaOperativa}</h3>
+</div>
+
+                      <div className="grid gap-2 text-sm text-muted-foreground sm:grid-cols-2">
+                        <div>
+                          <span className="block text-xs font-medium uppercase">Proveedor</span>
+                          <span className="text-foreground">{getGrupoProveedor(grupo)}</span>
+                        </div>
+                        <div>
+                          <span className="block text-xs font-medium uppercase">RUC</span>
+                          <span className="text-foreground">{getGrupoRucProveedor(grupo)}</span>
+                        </div>
+                        <div>
+                          <span className="block text-xs font-medium uppercase">Fecha</span>
+                          <span className="text-foreground">{getGrupoFecha(grupo)}</span>
+                        </div>
+                        <div>
+                          <span className="block text-xs font-medium uppercase">Importe</span>
+                          <span className="text-foreground">{getGrupoImporte(grupo)}</span>
+                        </div>
+                      </div>
+                      {renderAccionesDocumento?.(
+                        String(facturaDocumentoId),
+                        "FACTURA",
+                        String(grupoFacturaId),
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex min-h-32 flex-col items-center justify-center rounded-xl border border-dashed p-4 text-center">
+                      <h3 className="font-semibold">
+                        {sinFactura ? "Sin Factura" : "Factura no informada"}
+                      </h3>
+                      {sinFactura ? (
+                        <p className="mt-1 text-sm text-muted-foreground">
+                          Pendiente de regularización por Compras
+                        </p>
+                      ) : null}
+                    </div>
+                  )}
 
                     <span className="sr-only">
                       grupoFacturaId {String(grupoFacturaId)} · principal {textValue(principalDocumentoId, "—")} · factura {textValue(facturaDocumentoId, "—")} · estado {getEstado(grupo)} · persistencia {estadoPersistencia}
                     </span>
-                  </div>
+                </div>
 
-                  <div className="flex shrink-0 flex-wrap gap-2">
+                  <div className="flex shrink-0 flex-wrap justify-end gap-2">
                     {modo === "ver" ? (
                       <Button asChild size="sm">
                         <Link
@@ -342,13 +402,12 @@ export function AlmacenGrupoFacturaOperativoPanel({
                       </Button>
                     ) : null}
                   </div>
-                </div>
               </div>
             );
           })
         ) : (
           <div className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-            No hay facturas listas para recepción. Almacén puede consultar el contexto, pero todavía no debe adjuntar Guía o Nota de ingreso.
+            No hay grupos documentales disponibles para recepción.
           </div>
         )}
       </CardContent>

@@ -1,3 +1,4 @@
+import { estadoRecuperacionNm } from './nm-recuperacion';
 import { Injectable } from '@nestjs/common';
 import { sql } from '@documental/database';
 
@@ -12,6 +13,278 @@ const MAX_RESERVATION_ATTEMPTS = 2;
 
 @Injectable()
 export class CargaSeguraRepository {
+  async listarPrincipalesAlmacenNm(c: import('../tmp/tmp.repository').TmpConnection, input: {
+    actorId: number; workspaceId: number; empresaCodigo: string; clienteDestinoId: number;
+    texto: string; offset: number; limit: number;
+  }) {
+    const term = input.texto ? `%${input.texto}%` : null;
+    return c`
+      SELECT p.id AS "principalId", p.documento_id AS "documentoBaseId", co.expediente_v1_id AS "expedienteId",
+        co.empresa_codigo AS empresa, e.codigo_expediente AS "codigoExpediente", p.tipo_principal AS tipo,
+        d.numero, d.razon_social_emisor AS proveedor, d.ruc_emisor AS ruc,
+        f.id AS "archivoId"
+      FROM documentos.documentos_operativos_principales p
+      JOIN documentos.contenedores_operativos co ON co.id=p.contenedor_operativo_id
+      JOIN documentos.expedientes e ON e.id=co.expediente_v1_id
+      JOIN documentos.documentos d ON d.id=p.documento_id
+      LEFT JOIN documentos.documentos_archivos f ON f.documento_id=d.id AND f.es_version_actual
+      WHERE p.estado='activo' AND p.es_principal_activo AND p.tipo_principal IN ('OC','OS')
+        AND co.estado='activo' AND d.estado='confirmado'
+        AND co.empresa_codigo=${input.empresaCodigo} AND co.cliente_destino_id=${input.clienteDestinoId}::integer
+        AND e.empresa_codigo=co.empresa_codigo AND e.cliente_destino_id=co.cliente_destino_id
+        AND EXISTS (SELECT 1 FROM auth.usuario_workspaces w JOIN core.sistemas s ON s.id=w.sistema_id
+          WHERE w.id=${input.workspaceId}::integer AND w.usuario_id=${input.actorId}::integer
+            AND w.empresa_codigo=co.empresa_codigo AND w.cliente_destino_id=co.cliente_destino_id
+            AND w.estado='activo' AND s.codigo='DOCUMENTAL' AND s.estado='activo'
+            AND (w.vigencia_desde IS NULL OR w.vigencia_desde<=current_date)
+            AND (w.vigencia_hasta IS NULL OR w.vigencia_hasta>=current_date))
+        AND (${term}::text IS NULL OR d.numero ILIKE ${term} OR d.serie ILIKE ${term}
+          OR d.razon_social_emisor ILIKE ${term} OR d.ruc_emisor ILIKE ${term} OR e.codigo_expediente ILIKE ${term})
+      ORDER BY p.id DESC LIMIT ${input.limit} OFFSET ${input.offset}
+    `;
+  }
+  /** Call only inside the caller's short transaction on its reserved connection.
+   * Effective actor is checked by SQL; the returned original operation is never rewritten.
+   * This adapter is not the HTTP/PUT orchestrator and must not map an action to RESERVED.
+   */
+  async reservarAlmacenNm(
+    connection: import('../tmp/tmp.repository').TmpConnection,
+    input: import('./carga-segura.types').NmAlmacenReserva,
+    efectivo: { actorId: number; workspaceId: number },
+  ): Promise<{ accion: import('./carga-segura.types').NmAlmacenAccion; operacion: CargaSeguraOperacionRow }> {
+    if (![efectivo.actorId, efectivo.workspaceId, input.principalId].every(v => Number.isSafeInteger(v) && v > 0)) {
+      throw new Error('NM_RESERVA_ACTOR_O_PRINCIPAL_INVALIDO');
+    }
+    // @documental/database + Drizzle uses transparent JSONB serializers: pass JSON text.
+    const rows = await connection`
+      WITH llamada AS MATERIALIZED (
+        SELECT bbti_nm.nm_almacen_reservar(${JSON.stringify(input)}::jsonb,
+          ${efectivo.actorId}::integer,${efectivo.workspaceId}::integer) AS resultado
+      )
+      SELECT resultado->>'accion' AS accion,resultado#>>'{operacion,id}' AS id FROM llamada
+    `;
+    const action = rows[0]?.accion;
+    const acciones: import('./carga-segura.types').NmAlmacenAccion[] = [
+      'RECUPERAR','CANCELADA','CONSULTAR_VINCULAR','RECUPERAR_DOCUMENTO',
+      'CONCILIAR_SIN_PUT','CONTINUAR_MISMA_OPERACION',
+    ];
+    if (typeof action !== 'string' || !acciones.includes(action as import('./carga-segura.types').NmAlmacenAccion)) {
+      throw new Error('NM_RESERVA_RESULTADO_NO_RECONOCIDO');
+    }
+    const id = this.requiredSafeInteger(rows[0]?.id, 'operacionId');
+    // A separate statement on the SAME transaction sees the SPI writes of the function.
+    // selection() constructs a query fragment only; it does not execute the global pool.
+    const selected = await connection`SELECT ${this.selection()} FROM documentos.carga_operaciones WHERE id=${id}::bigint`;
+    const operacion = this.first(selected);
+    if (!operacion || !operacion.nmContextoAlmacen) throw new Error('NM_RESERVA_OPERACION_NO_ACREDITADA');
+    return { accion: action as import('./carga-segura.types').NmAlmacenAccion, operacion };
+  }
+
+  async contextoAlmacenNm(c: import('../tmp/tmp.repository').TmpConnection, command: import('./carga-segura.types').CargaSeguraCommand): Promise<Record<string, any>> {
+    const rows = await c`SELECT p.id FROM documentos.documentos_operativos_principales p
+      JOIN documentos.contenedores_operativos co ON co.id=p.contenedor_operativo_id
+      WHERE p.documento_id=${command.documentoBaseId ?? null}::bigint AND p.estado='activo' AND p.es_principal_activo
+        AND p.tipo_principal IN ('OC','OS') AND co.estado='activo'
+        AND co.empresa_codigo=${command.empresaCodigo} AND co.cliente_destino_id=${command.clienteDestinoId}::integer
+        AND co.expediente_v1_id=${command.expedienteId}::bigint
+        AND (${command.grupoFacturaId ?? null}::bigint IS NULL OR EXISTS(SELECT FROM documentos.grupos_factura g
+          WHERE g.id=${command.grupoFacturaId ?? null}::bigint AND g.documento_operativo_principal_id=p.id AND g.estado<>'anulado'))`;
+    if (rows.length!==1) throw new Error('NM_CONTEXTO_SOLICITADO_INCOMPATIBLE');
+    const [r]=await c`SELECT bbti_nm.nm_actor_contexto(${command.actorId}::integer,${command.workspaceId}::integer,${rows[0].id}::bigint) AS contexto`;
+    if(command.tipoDocumental==='NOTA_INGRESO'){
+      if(command.recepcionIntencion==='OTRA_RECEPCION'||!Number.isSafeInteger(command.grupoFacturaId)||Number(command.grupoFacturaId)<=0)
+        throw new Error('NM_NI_REQUIERE_GRUPO_EXPLICITO');
+      const guias=await c`SELECT m.id FROM documentos.grupo_factura_documentos m
+        JOIN documentos.documentos d ON d.id=m.documento_id
+        WHERE m.grupo_factura_id=${Number(command.grupoFacturaId)}::bigint AND m.documento_id=${command.guiaDocumentoId??null}::integer
+          AND m.estado='activo' AND m.tipo_relacion='adjunto_guia' AND d.tipo_documental='GUIA_REMISION' AND d.estado='confirmado'
+          AND bbti_nm.nm_documento_en_principal(d.id,${rows[0].id}::bigint)`;
+      if(guias.length!==1)throw new Error('NM_GUIA_NO_PERTENECE_AL_GRUPO_SOLICITADO');
+    }
+    return r.contexto;
+  }
+
+  async listarPendientesAlmacenNm(
+    c: import('../tmp/tmp.repository').TmpConnection,
+    input: {
+      expedienteId: number;
+      documentoBaseId: number;
+      grupoFacturaId: number | null;
+      guiaDocumentoId: number | null;
+      empresaCodigo: string;
+      clienteDestinoId: number;
+      actorId: number;
+      workspaceId: number;
+    },
+  ) {
+    const principales = await c`
+      SELECT p.id
+      FROM documentos.documentos_operativos_principales p
+      JOIN documentos.contenedores_operativos co
+        ON co.id=p.contenedor_operativo_id
+      WHERE p.documento_id=${input.documentoBaseId}::bigint
+        AND p.estado='activo'
+        AND p.es_principal_activo
+        AND p.tipo_principal IN ('OC','OS')
+        AND co.estado='activo'
+        AND co.empresa_codigo=${input.empresaCodigo}
+        AND co.cliente_destino_id=${input.clienteDestinoId}::integer
+        AND co.expediente_v1_id=${input.expedienteId}::bigint
+    `;
+
+    if (principales.length !== 1)
+      throw new Error('NM_CONTEXTO_SOLICITADO_INCOMPATIBLE');
+
+    const principalId = String(principales[0].id);
+
+    const [autorizacion] = await c`
+      SELECT bbti_nm.nm_actor_contexto(
+        ${input.actorId}::integer,
+        ${input.workspaceId}::integer,
+        ${principalId}::bigint
+      ) AS contexto
+    `;
+
+    const contexto = autorizacion?.contexto;
+
+    if (!contexto ||
+        String(contexto.principalId) !== principalId ||
+        String(contexto.empresa) !== input.empresaCodigo ||
+        Number(contexto.clienteId) !== input.clienteDestinoId ||
+        Number(contexto.expedienteId) !== input.expedienteId ||
+        Number(contexto.documentoBaseId) !== input.documentoBaseId)
+      throw new Error('NM_CONTEXTO_SOLICITADO_INCOMPATIBLE');
+
+    if (input.grupoFacturaId !== null) {
+      const grupos = await c`
+        SELECT g.id
+        FROM documentos.grupos_factura g
+        WHERE g.id=${input.grupoFacturaId}::bigint
+          AND g.documento_operativo_principal_id=${principalId}::bigint
+          AND g.estado<>'anulado'
+      `;
+      if (grupos.length !== 1)
+        throw new Error('NM_GRUPO_SOLICITADO_FUERA_DE_CONTEXTO');
+    }
+
+    if (input.guiaDocumentoId !== null) {
+      const guias = await c`
+        SELECT d.id
+        FROM documentos.documentos d
+        JOIN documentos.grupo_factura_documentos gd
+          ON gd.documento_id=d.id
+        WHERE d.id=${input.guiaDocumentoId}::integer
+          AND d.tipo_documental='GUIA_REMISION'
+          AND d.estado='confirmado'
+          AND gd.grupo_factura_id=${input.grupoFacturaId}::bigint
+          AND gd.estado='activo'
+          AND gd.tipo_relacion='adjunto_guia'
+          AND bbti_nm.nm_documento_en_principal(
+            d.id,${principalId}::bigint
+          )
+      `;
+      if (guias.length !== 1)
+        throw new Error('NM_NI_REQUIERE_GUIA_CONFIRMADA');
+    }
+
+    const tipo = input.guiaDocumentoId === null
+      ? 'GUIA_REMISION' : 'NOTA_INGRESO';
+
+    const rows = await c`
+      SELECT
+        x.metadata AS "metadataRecuperacion",
+        (SELECT d.estado FROM documentos.documentos d WHERE d.id=x.documento_id) AS "documentoEstado",
+        (SELECT coalesce(jsonb_agg(jsonb_build_object('id',o.id,'estado',o.estado,'metadata',o.metadata) ORDER BY o.id DESC),'[]'::jsonb)
+          FROM documentos.ocr_resultados o WHERE o.documento_id=x.documento_id AND o.archivo_id=x.archivo_id) AS "ocrRecuperacion",
+        x.id AS "operacionId",
+        x.documento_id AS "documentoId",
+        x.archivo_id AS "archivoId",
+        x.actor_id AS "actorOriginalId",
+        x.nm_revision_recuperacion AS revision,
+        x.nombre_archivo_original AS "nombreArchivo",
+        x.iniciada_en AS "iniciadaEn",
+        x.estado AS "estadoTransporte",
+        x.requiere_reconciliacion AS "requiereReconciliacion",
+        x.nm_contexto_almacen->>'grupoOrigenId' AS "grupoFacturaId",
+        x.nm_contexto_almacen->>'guiaDocumentoId' AS "guiaDocumentoId",
+        x.nm_contexto_almacen->>'tipoDocumental' AS "tipoDocumental"
+      FROM documentos.carga_operaciones x
+      WHERE x.operacion_tipo='carga_segura'
+        AND x.nm_equivalencia_vigente
+        AND x.nm_contexto_almacen IS NOT NULL
+        AND x.empresa_codigo=${input.empresaCodigo}
+        AND x.cliente_destino_id=${input.clienteDestinoId}::integer
+        AND x.expediente_id=${input.expedienteId}::bigint
+        AND x.nm_contexto_almacen->>'principalId'=${principalId}
+        AND x.nm_contexto_almacen->>'tipoDocumental'=${tipo}
+        AND NULLIF(x.metadata#>'{nmConfirmacion,resultado}','null'::jsonb) IS NULL
+        AND (
+          (
+            ${tipo}='GUIA_REMISION'
+            AND (
+              ${input.grupoFacturaId}::bigint IS NULL
+              OR x.nm_contexto_almacen->>'grupoOrigenId'
+                =${input.grupoFacturaId === null ? null : String(input.grupoFacturaId)}
+            )
+          )
+          OR (
+            ${tipo}='NOTA_INGRESO'
+            AND x.nm_contexto_almacen->>'guiaDocumentoId'
+              =${input.guiaDocumentoId === null ? null : String(input.guiaDocumentoId)}
+          )
+        )
+      ORDER BY x.iniciada_en, x.id
+    `;
+
+    return rows.map(({metadataRecuperacion,ocrRecuperacion,...row}) => {
+      const recuperacion=estadoRecuperacionNm({documentoId:row.documentoId,archivoId:row.archivoId,documentoEstado:row.documentoEstado,
+        metadata:metadataRecuperacion,ocr:ocrRecuperacion,requiereReconciliacion:row.requiereReconciliacion});
+      return {...row,recuperacion,tieneBorrador:recuperacion.tieneBorrador,
+      estadoRecuperacion:recuperacion.requiereConciliacion?'REQUIERE_CONCILIACION':!row.documentoId||!row.archivoId?'SIN_DOCUMENTO_ACREDITADO':Array.isArray(ocrRecuperacion)&&ocrRecuperacion.length?'CON_OCR_REGISTRADO':'SIN_OCR_REGISTRADO',
+      operacionId: this.requiredSafeInteger(row.operacionId,'operacionId'),
+      documentoId: this.nullableSafeInteger(row.documentoId,'documentoId'),
+      archivoId: this.nullableSafeInteger(row.archivoId,'archivoId'),
+      actorOriginalId: this.requiredSafeInteger(row.actorOriginalId,'actorOriginalId'),
+      grupoFacturaId: this.requiredSafeInteger(row.grupoFacturaId,'grupoFacturaId'),
+      guiaDocumentoId: this.nullableSafeInteger(row.guiaDocumentoId,'guiaDocumentoId'),
+      revision: this.revisionNm(row.revision),
+    };});
+  }
+
+  async leerAlmacenNm(c: import('../tmp/tmp.repository').TmpConnection,id:number,efectivo:{actorId:number;workspaceId:number}):Promise<CargaSeguraOperacionRow> {
+    const rows=await c`SELECT ${this.selection()} FROM documentos.carga_operaciones WHERE id=${id}::bigint AND nm_contexto_almacen IS NOT NULL`;
+    const row=this.first(rows);
+    if(!row || !row.nmContextoAlmacen)throw new Error('NM_OPERACION_NO_COMPARTIDA');
+    await c`SELECT bbti_nm.nm_actor_contexto(${efectivo.actorId}::integer,${efectivo.workspaceId}::integer,${String(row.nmContextoAlmacen.principalId)}::bigint)`;
+    return row;
+  }
+
+  async reclamarNiNm(c: import('../tmp/tmp.repository').TmpConnection, input:{guiaId:number;principalId:number;contexto:Record<string,any>;fingerprint:string;actorId:number;workspaceId:number;requestId:string}):Promise<string> {
+    const existing=await c`SELECT id,cancelacion_intento FROM bbti_nm.nm_reclamaciones_documentales
+      WHERE tipo='NOTA_INGRESO' AND guia_documento_id=${input.guiaId}::integer AND principal_id=${input.principalId}::bigint
+        AND estado IN ('ACTIVA','CONSUMIDA')`;
+    if(existing.length>1 || existing[0]?.cancelacion_intento)throw new Error('NM_RECLAMACION_NO_DISPONIBLE');
+    if(existing.length){
+      // The SQL helper owns context -> guide -> claim ordering; never lock the claim first.
+      const [locked]=await c`SELECT id,estado,cancelacion_intento FROM bbti_nm.nm_r4_bloquear_reclamacion(${String(existing[0].id)}::uuid)`;
+      if(!locked || !['ACTIVA','CONSUMIDA'].includes(String(locked.estado)) || locked.cancelacion_intento)
+        throw new Error('NM_RECLAMACION_NO_DISPONIBLE');
+      return String(locked.id);
+    }
+    const [r]=await c`SELECT id FROM bbti_nm.nm_r4_crear_reclamacion(gen_random_uuid(),'NOTA_INGRESO',NULL,
+      ${input.guiaId}::integer,${input.principalId}::bigint,${JSON.stringify(input.contexto)}::jsonb,
+      ${input.fingerprint},NULL,NULL,${input.actorId}::bigint,${input.workspaceId}::integer,${input.requestId})`;
+    return String(r.id);
+  }
+
+  async vincularNiNm(c:import('../tmp/tmp.repository').TmpConnection,id:string,cargaId:number,actor:{actorId:number;workspaceId:number;requestId:string|null}):Promise<void>{
+    await c`SELECT bbti_nm.nm_r4_vincular_carga(${id}::uuid,${cargaId}::bigint,${actor.actorId}::bigint,${actor.workspaceId}::integer,${actor.requestId})`;
+    const rows=await c`UPDATE documentos.carga_operaciones SET metadata=metadata||jsonb_build_object('nmReclamacionId',${id}::text)
+      WHERE id=${cargaId}::bigint AND nm_contexto_almacen IS NOT NULL
+        AND (metadata->>'nmReclamacionId' IS NULL OR metadata->>'nmReclamacionId'=${id}) RETURNING id`;
+    if(rows.length!==1)throw new Error('NM_RECLAMACION_CARGA_CONFLICTO');
+  }
+
   async reservar(
     input: ReservarCargaSeguraInput,
   ): Promise<ReservaCargaSeguraResult> {
@@ -157,6 +430,22 @@ export class CargaSeguraRepository {
       RETURNING id
     `;
     return rows.length === 1;
+  }
+
+  /** Completed economic replay is read-only and must prove the same active association. */
+  async buscarReplayEconomico(input:{workspaceId:number;actorId:number;empresaCodigo:string;clienteDestinoId:number|null;
+    expedienteId:number|null;grupoFacturaId?:number|null;idempotencyKey:string;fingerprint:string;hash:string;canalIngreso:string}):Promise<CargaSeguraOperacionRow|null>{
+    const rows=await sql`SELECT ${this.selection()} FROM documentos.carga_operaciones o
+      WHERE workspace_id=${input.workspaceId} AND actor_id=${input.actorId} AND empresa_codigo=${input.empresaCodigo}
+        AND cliente_destino_id IS NOT DISTINCT FROM ${input.clienteDestinoId}::integer
+        AND expediente_id IS NOT DISTINCT FROM ${input.expedienteId}::bigint
+        AND idempotency_key=${input.idempotencyKey} AND payload_fingerprint=${input.fingerprint}
+        AND hash_sha256=${input.hash} AND canal_ingreso=${input.canalIngreso}
+        AND operacion_tipo='carga_segura' AND estado='completada' AND NOT requiere_reconciliacion
+        AND EXISTS(SELECT 1 FROM documentos.grupo_factura_documentos m WHERE m.documento_id=o.documento_id
+          AND m.grupo_factura_id=${input.grupoFacturaId??null}::bigint AND m.estado='activo'
+          AND m.tipo_relacion IN ('adjunto_transferencia','adjunto_detraccion'))`;
+    return rows.length===1?this.first(rows):null;
   }
 
   async buscarPorId(id: number): Promise<CargaSeguraOperacionRow | null> {
@@ -326,8 +615,9 @@ export class CargaSeguraRepository {
           storage_key = ${input.storageKey}::text,
           error_codigo = ${input.errorCodigo}::text,
           error_detalle = 'P3_STORAGE_OUTCOME_UNCERTAIN',
-          metadata = jsonb_set(metadata, '{r2RecoveryV1}',
-            (metadata->'r2RecoveryV1') || jsonb_build_object('phase', 'RECONCILIATION_REQUIRED'), false),
+          metadata = CASE WHEN nm_equivalencia_almacen IS NOT NULL THEN metadata
+            ELSE jsonb_set(metadata, '{r2RecoveryV1}',
+              (metadata->'r2RecoveryV1') || jsonb_build_object('phase', 'RECONCILIATION_REQUIRED'), false) END,
           actualizado_en = now()
       WHERE id = ${input.operacionId}::bigint
         AND operacion_tipo = 'carga_segura'
@@ -422,6 +712,8 @@ export class CargaSeguraRepository {
   private selection() {
     return sql`
       id,
+      nm_contexto_almacen AS "nmContextoAlmacen",
+      nm_revision_recuperacion AS "nmRevisionRecuperacion",
       workspace_id AS "workspaceId",
       empresa_codigo AS "empresaCodigo",
       cliente_destino_id AS "clienteDestinoId",
@@ -473,10 +765,15 @@ export class CargaSeguraRepository {
     };
   }
 
+  private revisionNm(value:unknown):number {
+    if(value===null||value===undefined||!Number.isSafeInteger(Number(value))||Number(value)<0)throw new Error('NM_REVISION_INVALIDA');
+    return Number(value);
+  }
+
   private requiredSafeInteger(value: unknown, field: string): number {
     const normalized = Number(value);
 
-    if (!Number.isSafeInteger(normalized)) {
+    if (value===null||value===undefined||!Number.isSafeInteger(normalized)||normalized<=0) {
       throw new Error(`Valor numérico inválido para carga segura: ${field}`);
     }
 

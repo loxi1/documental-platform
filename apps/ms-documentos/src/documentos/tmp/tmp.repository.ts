@@ -33,15 +33,26 @@ export function assertTmpIntegration(row: TmpRow, integration?: TmpIntegration) 
 }
 @Injectable()
 export class TmpRepository {
-  async transaction<T>(c: Connection, work: (tx: Connection) => Promise<T>): Promise<T> {
-    // postgres-js reserve() mantiene la conexión, pero no expone begin() en runtime.
-    await c.unsafe('BEGIN');
+  private readonly sesionesInciertas=new Set<Connection>();
+  async transaction<T>(c: Connection, work: (tx: Connection) => Promise<T>, acreditarComandos=false): Promise<T> {
     try {
-      const result = await work(c);
-      await c.unsafe('COMMIT');
+      const begin=await c.unsafe('BEGIN');
+      if(acreditarComandos && begin.command!=='BEGIN')throw new Error('P3_BEGIN_NO_ACREDITADO');
+      // NM's repeated deferred plans are dominated by JIT compilation (DEV profile 31.55s -> 0.97s).
+      // Transaction-local only; it changes no domain guard, role, function or legacy connection setting.
+      if(acreditarComandos)await c.unsafe('SET LOCAL jit=off');
+      const result=await work(c);
+      const commit=await c.unsafe('COMMIT');
+      if(acreditarComandos && commit.command!=='COMMIT')throw new Error('P3_COMMIT_NO_ACREDITADO');
       return result;
-    } catch (error) {
-      await c.unsafe('ROLLBACK');
+    } catch(error) {
+      try {
+        const rollback=await c.unsafe('ROLLBACK');
+        if(acreditarComandos && rollback.command!=='ROLLBACK')throw new Error('P3_ROLLBACK_NO_ACREDITADO');
+      } catch(rollback) {
+        if(acreditarComandos)this.sesionesInciertas.add(c);
+        throw new AggregateError([error,rollback],'P3_TRANSACCION_INCIERTA');
+      }
       throw error;
     }
   }
@@ -64,6 +75,7 @@ export class TmpRepository {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 30000) {
       throw new RangeError('P3_LOCK_TIMEOUT_INVALID');
     }
+    if(this.sesionesInciertas.size)throw new Error('P3_SESION_INCIERTA_REQUIERE_REVISION');
     const connection = await sql.reserve();
     const lockKey = `tmp:carga-segura-r2:${key}`;
     let acquired = false;
@@ -97,7 +109,7 @@ export class TmpRepository {
         // The original failure is authoritative; the session may already be disconnected.
         void primaryError;
       } finally {
-        connection.release();
+        if(!this.sesionesInciertas.has(connection))connection.release();
       }
     }
   }
@@ -246,6 +258,13 @@ export class TmpRepository {
       actualizado_en=now() WHERE id=${id} AND operacion_tipo='tmp'`;
   }
   async assertDocumentalScope(c: Connection, row: TmpRow, input: any) {
+    const contexts=[row.metadata?.comprasFactura,row.metadata?.borradorDocumental].filter(x=>x&&typeof x==='object');
+    if(row.expediente_id!=null&&Number(row.expediente_id)!==Number(input.expedienteId))throw new ConflictException('TMP_EXPEDIENTE_SCOPE_CONFLICT');
+    for(const bound of contexts){
+      if(bound.expedienteId!=null&&Number(bound.expedienteId)!==Number(input.expedienteId)
+        || bound.documentoBaseId!=null&&Number(bound.documentoBaseId)!==Number(input.documentoBaseId))
+        throw new ConflictException('TMP_CONTEXTO_PERSISTIDO_CONTRADICTORIO');
+    }
     const [e] = await c`SELECT id FROM documentos.expedientes WHERE id=${input.expedienteId}
       AND empresa_codigo=${row.empresa_codigo} AND cliente_destino_id=${row.cliente_destino_id}`;
     if (!e) throw new ConflictException('TMP_EXPEDIENTE_SCOPE_CONFLICT');
@@ -471,6 +490,36 @@ export class TmpRepository {
       || CASE WHEN metadata ? 'comprasTempAliases' THEN jsonb_build_object('comprasTempAliases',metadata->'comprasTempAliases') ELSE '{}'::jsonb END, actualizado_en=now() WHERE id=${row.id}`;
   }
 
+  /** Strict short commit before an NM master COPY; absence never clears this fence. */
+  async iniciarCopiaMaestraNm(c: Connection, row: TmpRow, actor: Identity, destination: string): Promise<boolean> {
+    return this.transaction(c, async tx => {
+      const [actual] = await tx`SELECT * FROM documentos.carga_operaciones WHERE id=${row.id} FOR UPDATE`;
+      const r=actual?.metadata?.archivadoReserva;
+      if (!actual || r?.nmContrato!==true || !(r.nmClase==='MAESTRO_OC_OS'||(r.nmClase==='CUSTODIA_CONTABLE'&&(
+        actual.metadata?.recepcionNm?.reclamacionId ||
+        (actual.metadata?.facturaNm?.reclamacionId &&
+         Number(actual.metadata.facturaNm.cargaOperacionId)===Number(actual.id) &&
+         Number(actual.metadata.facturaNm.grupoFacturaId)>0 &&
+         Number(actual.metadata.facturaNm.principalId)>0 &&
+         /^[a-f0-9]{64}$/.test(actual.metadata.facturaNm.fingerprint))
+      )))
+        || r.key!==destination || actual.metadata?.destinoReservado!==destination
+        || actual.metadata?.promocionIdentity!==actor.idempotencyKey
+        || actual.hash_sha256!==row.hash_sha256 || String(actual.tamano_bytes)!==String(row.tamano_bytes))
+        throw new ConflictException('NM_TEMP_COPIA_IDENTIDAD_DIFERENTE');
+      const anterior=actual.metadata?.nmPromocion;
+      if(anterior){
+        if(anterior.key!==destination||anterior.identity!==actor.idempotencyKey||anterior.phase!=='COPY_STARTED')
+          throw new ConflictException('NM_TEMP_COPIA_FENCE_DIFERENTE');
+        return false;
+      }
+      await tx`UPDATE documentos.carga_operaciones SET metadata=jsonb_set(metadata,'{nmPromocion}',
+        ${JSON.stringify({phase:'COPY_STARTED',key:destination,identity:actor.idempotencyKey})}::jsonb),actualizado_en=now() WHERE id=${row.id}`;
+      await this.audit(tx,row.id,actor,'NM_TEMP_COPY_STARTED',{destino:destination,hash:row.hash_sha256,bytes:Number(row.tamano_bytes)});
+      return true;
+    },true);
+  }
+
   async markPhysicalOwnership(c: Connection, row: TmpRow) {
     await c`UPDATE documentos.carga_operaciones SET metadata=jsonb_set(metadata, '{physicalFile}', ${JSON.stringify({ key: row.storage_key, bucket: row.storage_bucket })}::jsonb) WHERE id=${row.id}`;
   }
@@ -537,7 +586,7 @@ export class TmpRepository {
         destino_storage_provider=storage_provider,destino_storage_bucket=storage_bucket,destino_storage_key=${destination},
         destino_hash_sha256=hash_sha256,destino_tamano_bytes=tamano_bytes,promovida_en=now(),actualizado_en=now() WHERE id=${row.id}`;
       await this.audit(tx, row.id, actor, 'TMP_PROMOVIDO', { destino: destination, hash: row.hash_sha256, tamanoBytes: Number(row.tamano_bytes) });
-    });
+    },row.metadata?.archivadoReserva?.nmContrato===true);
   }
   async cleaned(c: Connection, id: number) {
     await c`UPDATE documentos.carga_operaciones SET estado='completada',requiere_reconciliacion=false,

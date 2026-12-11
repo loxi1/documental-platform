@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { resolverGuiaNiDelGrupo } from "@/lib/almacen-guia-ni";
 import { useQuery } from "@tanstack/react-query";
 import { Eye, Link2, ReceiptText } from "lucide-react";
 
@@ -590,25 +591,18 @@ function GrupoRevisionCard({
         facturaDocumento,
       )
     : null;
-  const guiaDocumento = findAdjunto(grupo, ["GUIA_REMISION", "GUIA", "GUÍA", "ADJUNTO_GUIA"]);
-  const notaIngresoDocumento = findAdjunto(grupo, ["NOTA_INGRESO", "NOTA INGRESO", "ADJUNTO_NOTA_INGRESO"]);
+  const guias = findAdjuntos(grupo, ["GUIA_REMISION", "GUIA", "GUÍA", "ADJUNTO_GUIA"]);
+  const notasIngreso = findAdjuntos(grupo, ["NOTA_INGRESO", "NOTA INGRESO", "ADJUNTO_NOTA_INGRESO"]);
+  const guiaPorNi = new Map<number,string>();
+  for(const guia of guias){
+    const vista=entityVista<Record<string,unknown>>(guia);
+    const pareja=resolverGuiaNiDelGrupo(grupo,Number(grupoFacturaId),Number(vista.documentoId));
+    if(pareja.estado==='EXPLICITA'&&pareja.documentoId!==null)
+      guiaPorNi.set(pareja.documentoId,`${textValue(vista.serie, '')}-${textValue(vista.numero, '')}`);
+  }
   const transferenciaDocumentos = findAdjuntos(grupo, ["TRANSFERENCIA", "ADJUNTO_TRANSFERENCIA", "PAGO_TRANSFERENCIA"]);
   const transferenciaDocumento = transferenciaDocumentos[0] ?? null;
   const detraccionDocumento = findAdjunto(grupo, ["DETRACCION", "DETRACCIÓN", "ADJUNTO_DETRACCION", "PAGO_DETRACCION"]);
-
-  const guiaPersistida = msiiResolvePersistedDocument({
-    workspaceDocumento: guiaDocumento,
-    aliases: ["GUIA_REMISION", "GUIA", "GUÍA", "ADJUNTO_GUIA"],
-    grupoFacturaId,
-    documentos,
-  });
-
-  const notaIngresoPersistida = msiiResolvePersistedDocument({
-    workspaceDocumento: notaIngresoDocumento,
-    aliases: ["NOTA_INGRESO", "NOTA INGRESO", "ADJUNTO_NOTA_INGRESO"],
-    grupoFacturaId,
-    documentos,
-  });
 
   const transferenciasPersistidas = msiiResolvePersistedDocuments({
     workspaceDocumentos: transferenciaDocumentos,
@@ -698,18 +692,11 @@ function GrupoRevisionCard({
             <div className="rounded-lg border bg-muted/20 p-3">
               <div className="text-xs font-medium uppercase text-muted-foreground">Recepción</div>
               <div className="mt-2 space-y-2 text-sm">
-                <DocumentoAsociadoFila
-                  label="Guía"
-                  documento={guiaDocumento}
-                  documentoPersistido={guiaPersistida}
-                  onVer={onVer}
-                />
-                <DocumentoAsociadoFila
-                  label="Nota de ingreso"
-                  documento={notaIngresoDocumento}
-                  documentoPersistido={notaIngresoPersistida}
-                  onVer={onVer}
-                />
+                {guias.map((documento,index)=><DocumentoAsociadoFila key={`guia-${index}`} label="Guía"
+                  documento={documento} documentoPersistido={msiiResolvePersistedDocument({workspaceDocumento:documento,aliases:['GUIA_REMISION','ADJUNTO_GUIA'],grupoFacturaId,documentos})} onVer={onVer} />)}
+                {notasIngreso.map((documento,index)=><DocumentoAsociadoFila key={`ni-${index}`} label={guiaPorNi.has(Number(entityVista<Record<string,unknown>>(documento).documentoId))
+                    ? `Nota de ingreso · Guía ${guiaPorNi.get(Number(entityVista<Record<string,unknown>>(documento).documentoId))}` : 'Nota de ingreso · sin pareja acreditada'}
+                  documento={documento} documentoPersistido={msiiResolvePersistedDocument({workspaceDocumento:documento,aliases:['NOTA_INGRESO','ADJUNTO_NOTA_INGRESO'],grupoFacturaId,documentos})} onVer={onVer} />)}
               </div>
             </div>
 
@@ -813,9 +800,14 @@ export function ContabilidadGrupoFacturaSoloLecturaPanel({
   }
 
   const workspace = workspaceQuery.data;
-  const gruposPersistidos = getGruposFactura(workspace).filter((grupo) =>
-    Boolean(getGrupoFacturaPersistidoId(grupo)),
-  );
+  const gruposPersistidos = getGruposFactura(workspace).filter((grupo) => {
+    const facturaId=getGrupoFacturaDocumentoId(grupo);
+    const factura=documentos.find(d=>String(d.documentoId??d.documento_id??d.id)===String(facturaId))??msiiFindRecordById(workspace,facturaId);
+    const vista=entityVista<Record<string,unknown>>(factura);
+    return Boolean(getGrupoFacturaPersistidoId(grupo)) && Boolean(facturaId) &&
+      String(vista.estado??vista.documento_estado??'').toLowerCase()==='confirmado' &&
+      !['RESERVADA','SIN_FACTURA'].includes(String(entityVista<Record<string,unknown>>(grupo).nmFase??entityVista<Record<string,unknown>>(grupo).nm_fase??''));
+  });
   const grupoSeleccionado = facturaDocumentoId
     ? gruposPersistidos.find(
         (grupo) =>

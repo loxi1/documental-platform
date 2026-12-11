@@ -1,5 +1,5 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
-import { AxiosError } from 'axios';
+import { AxiosError, AxiosHeaders } from 'axios';
 
 import {
   mapSecureUploadSuccess,
@@ -31,7 +31,7 @@ function axiosError(status: number, data: unknown): AxiosError<unknown> {
       statusText: 'Error',
       headers: {},
       config: {
-        headers: {},
+        headers: new AxiosHeaders(),
       },
       data,
     },

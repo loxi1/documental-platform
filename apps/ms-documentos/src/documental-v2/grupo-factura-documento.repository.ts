@@ -1,3 +1,4 @@
+import { exigirAdmisionEconomica, requiereAdmisionEconomica } from './finanzas/admision-economica';
 import { Injectable } from '@nestjs/common';
 import { sql } from '@documental/database';
 import type { SqlExecutor } from './sql-executor';
@@ -9,8 +10,75 @@ import type {
   GrupoFacturaDocumentoRow,
 } from './documental-v2.types';
 
+export type RelacionGuiaNiProyectada = {
+  grupoFacturaId: number; guiaDocumentoId: number; guiaGrupoFacturaDocumentoId: number;
+  relacionGuiaNiId: number | null; estado: 'NO_ACREDITADA' | 'EXPLICITA' | 'INCONSISTENTE';
+  documento: Record<string, any> | null;
+};
+
 @Injectable()
 export class GrupoFacturaDocumentoRepository {
+  /** One batch for explicit Guide–NI edges; never infer pairing from co-membership. */
+  async listarRelacionesGuiaNi(input: {
+    grupoIds: number[]; expedienteId: number; empresa: string; clienteDestinoId: number;
+  }, executor: SqlExecutor = sql): Promise<RelacionGuiaNiProyectada[]> {
+    if (!input.grupoIds.length) return [];
+    const rows = await executor`
+      SELECT g.id AS "grupoFacturaId", guia.id AS "guiaDocumentoId", m.id AS "guiaGrupoFacturaDocumentoId",
+        CASE WHEN r.nm_principal_id=p.id AND ni.tipo_documental='NOTA_INGRESO'
+          AND ni.estado='confirmado' AND ni.cliente_abreviatura=co.empresa_codigo
+          AND bbti_nm.nm_documento_en_principal(ni.id,p.id) THEN r.id ELSE NULL END AS "relacionGuiaNiId",
+        CASE WHEN r.id IS NULL THEN 'NO_ACREDITADA'
+          WHEN r.nm_principal_id=p.id AND ni.tipo_documental='NOTA_INGRESO'
+            AND ni.estado='confirmado' AND ni.cliente_abreviatura=co.empresa_codigo
+            AND bbti_nm.nm_documento_en_principal(ni.id,p.id) THEN 'EXPLICITA'
+          ELSE 'INCONSISTENTE' END AS estado,
+        CASE WHEN r.nm_principal_id=p.id AND ni.tipo_documental='NOTA_INGRESO'
+          AND ni.estado='confirmado' AND ni.cliente_abreviatura=co.empresa_codigo
+          AND bbti_nm.nm_documento_en_principal(ni.id,p.id) THEN jsonb_build_object(
+            'documentoId',ni.id,'tipoDocumental',ni.tipo_documental,'estado',ni.estado,
+            'serie',ni.serie,'numero',ni.numero,'fechaEmision',ni.fecha_emision,
+            'rucEmisor',ni.ruc_emisor,'razonSocialEmisor',ni.razon_social_emisor,
+            'metadata',ni.metadata,'archivoId',f.id,'nombreArchivo',f.nombre_archivo,
+            'version',f.version) ELSE NULL END AS documento
+      FROM documentos.grupos_factura g
+      JOIN documentos.documentos_operativos_principales p ON p.id=g.documento_operativo_principal_id
+        AND p.estado<>'anulado' AND p.es_principal_activo AND p.tipo_principal IN ('OC','OS')
+      JOIN documentos.contenedores_operativos co ON co.id=p.contenedor_operativo_id AND co.estado<>'anulado'
+      JOIN documentos.expedientes e ON e.id=co.expediente_v1_id AND e.empresa_codigo=co.empresa_codigo
+        AND e.cliente_destino_id=co.cliente_destino_id
+      JOIN documentos.grupo_factura_documentos m ON m.grupo_factura_id=g.id AND m.estado='activo' AND m.tipo_relacion='adjunto_guia'
+      JOIN documentos.documentos guia ON guia.id=m.documento_id AND guia.tipo_documental='GUIA_REMISION'
+        AND guia.estado='confirmado' AND guia.cliente_abreviatura=co.empresa_codigo
+      LEFT JOIN documentos.documento_relaciones r ON r.documento_origen_id=guia.id
+        AND r.tipo_relacion='guia_ni_oc_os' AND r.nm_activa
+      LEFT JOIN documentos.documentos ni ON ni.id=r.documento_destino_id
+      LEFT JOIN LATERAL(SELECT f.id,f.nombre_archivo,f.version FROM documentos.documentos_archivos f
+        WHERE f.documento_id=ni.id AND f.es_version_actual ORDER BY f.version DESC,f.id DESC LIMIT 1) f ON true
+      WHERE g.id=ANY(${input.grupoIds}::bigint[]) AND g.estado<>'anulado'
+        AND bbti_nm.nm_fase_efectiva(g.origen_obligacion,g.nm_fase,g.factura_documento_id) IN ('CON_FACTURA','SIN_FACTURA')
+        AND e.id=${input.expedienteId}::integer AND co.empresa_codigo=${input.empresa}
+        AND co.cliente_destino_id=${input.clienteDestinoId}::integer
+      ORDER BY g.id,guia.id,r.id
+    `;
+    return rows as unknown as RelacionGuiaNiProyectada[];
+  }
+
+  /** Shared guides must already be confirmed in this exact canonical principal. */
+  async guiaCompartible(documentoId: number, principalId: number, executor: SqlExecutor = sql): Promise<boolean> {
+    const [row] = await executor`
+      SELECT EXISTS(SELECT 1 FROM documentos.documentos d
+        WHERE d.id=${documentoId}::integer AND d.tipo_documental='GUIA_REMISION'
+          AND d.estado='confirmado' AND bbti_nm.nm_documento_en_principal(d.id,${principalId}::bigint)
+          AND NOT EXISTS(SELECT 1 FROM documentos.grupo_factura_documentos m
+            JOIN documentos.grupos_factura g ON g.id=m.grupo_factura_id
+            WHERE m.documento_id=d.id AND m.estado='activo' AND g.estado<>'anulado'
+              AND (m.tipo_relacion<>'adjunto_guia' OR g.origen_obligacion<>'FACTURA'
+                OR g.documento_operativo_principal_id<>${principalId}::bigint))) AS permitido
+    `;
+    return row?.permitido === true;
+  }
+
   async listarSustentosFinancieros(grupoFacturaId: number, executor: SqlExecutor): Promise<PagoGrupoReadRow[]> {
     const rows = await executor`
       SELECT v.id AS "vinculoId", d.id AS "documentoId", a.id AS "archivoId", ocr."ocrResultadoId",
@@ -65,6 +133,20 @@ export class GrupoFacturaDocumentoRepository {
   }
 
   async crear(input: CrearGrupoFacturaDocumentoInput, executor: SqlExecutor = sql): Promise<GrupoFacturaDocumentoRow> {
+    const recepcion = ['adjunto_guia','adjunto_nota_ingreso'].includes(input.tipoRelacion);
+    if ((recepcion||requiereAdmisionEconomica(null,input.tipoRelacion)) && executor === sql) {
+      return sql.begin(tx => this.crear(input, tx));
+    }
+    await exigirAdmisionEconomica(executor,{grupoFacturaId:input.grupoFacturaId,tipoRelacion:input.tipoRelacion});
+    if (recepcion) {
+      // Phase and relationship share the caller's transaction and deferred validators.
+      await executor`UPDATE documentos.grupos_factura SET nm_fase='SIN_FACTURA',
+        nm_evidencia=nm_evidencia || jsonb_build_array(jsonb_build_object(
+          'evento','RECEPCION_VINCULADA','documentoId',${input.documentoId}::integer,
+          'actorEfectivoId',${input.creadoPor ?? null}::bigint,'fecha',clock_timestamp()))
+        WHERE id=${input.grupoFacturaId}::bigint AND nm_apertura_clave IS NOT NULL
+          AND nm_fase='RESERVADA' AND origen_obligacion='FACTURA' AND estado<>'anulado'`;
+    }
     const rows = await executor`
       INSERT INTO documentos.grupo_factura_documentos (
         grupo_factura_id,
@@ -298,6 +380,9 @@ export class GrupoFacturaDocumentoRepository {
   }
 
   async actualizar(input: ActualizarGrupoFacturaDocumentoInput, executor: SqlExecutor = sql): Promise<GrupoFacturaDocumentoRow | null> {
+    if(executor===sql)return sql.begin(tx=>this.actualizar(input,tx));
+    const [actual]=await executor`SELECT grupo_factura_id,tipo_relacion,estado FROM documentos.grupo_factura_documentos WHERE id=${input.id}::bigint FOR UPDATE`;
+    if(actual && (input.estado??actual.estado)==='activo')await exigirAdmisionEconomica(executor,{grupoFacturaId:Number(actual.grupo_factura_id),tipoRelacion:input.tipoRelacion??actual.tipo_relacion});
     const rows = await executor`
       UPDATE documentos.grupo_factura_documentos
       SET

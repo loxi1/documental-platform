@@ -43,7 +43,7 @@ describe('33H - consumo atómico del draft', () => {
     useCase = new OrquestarConfirmacionDocumentalV2UseCase(
       documentosLegacy as any, documentosV2 as any, gruposFactura as any,
       materializarContexto as any, asociarPrincipal as any,
-      asociarGrupoFactura as any, asociarDocumentoGrupo as any,
+      asociarGrupoFactura as any, asociarDocumentoGrupo as any, {} as any,
     );
   });
 

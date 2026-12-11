@@ -1,3 +1,9 @@
+import { estadoRecuperacionNm } from '../../documentos/carga-segura/nm-recuperacion';
+import { exigirAdmisionEconomica } from '../finanzas/admision-economica';
+import { TmpRepository } from '../../documentos/tmp/tmp.repository';
+import { CargaSeguraRepository } from '../../documentos/carga-segura/carga-segura.repository';
+import { ArchivadoMaterializacionService } from '../../documentos/archivado/archivado-materializacion.service';
+import { resolverMaestroNm, extensionArchivadoDesdeMime } from '../../documentos/archivado/archivado-nomenclatura';
 import { ejecutarConfirmacion } from '../../documentos/archivado/archivado-postcommit';
 import { ArchivadoDocumentalService } from '../../documentos/archivado/archivado-documental.service';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
@@ -11,13 +17,14 @@ import type { SqlExecutor } from '../sql-executor';
 import type { AccionDecisionCorrespondencia } from '../finanzas/correspondencia-pago-factura.types';
 import { MaterializarContextoOperativoV2UseCase } from './materializar-contexto-operativo-v2.usecase';
 import { AsociarDocumentoPrincipalV2UseCase } from './asociar-documento-principal-v2.usecase';
-import { AsociarGrupoFacturaV2UseCase } from './asociar-grupo-factura-v2.usecase';
+import { AsociarGrupoFacturaV2UseCase, type RecepcionFacturaNm } from './asociar-grupo-factura-v2.usecase';
 import { AsociarDocumentoGrupoFacturaV2UseCase } from './asociar-documento-grupo-factura-v2.usecase';
 
 export type ConfirmacionDocumentalIntegradaInput = {
   expedienteId: number;
   documentoBaseId?: number;
   grupoFacturaId?: number | null;
+  recepcion?: RecepcionFacturaNm;
   origenObligacion?: 'ORDEN_PAGO';
   tipoRelacion?: string;
   esPrincipal?: boolean;
@@ -32,6 +39,7 @@ export type ConfirmacionDocumentalIntegradaInput = {
 
 export type ConfirmacionDocumentalAudit = {
   usuarioId?: number | null;
+  workspaceId?: number | null;
   requestId?: string | null;
   correlationId?: string | null;
   tienePermisoAutorizarExcepcion?: boolean;
@@ -56,7 +64,179 @@ export class OrquestarConfirmacionDocumentalV2UseCase {
     private readonly asociarDocumentoGrupo: AsociarDocumentoGrupoFacturaV2UseCase,
     private readonly documentosOperativosPrincipales: DocumentoOperativoPrincipalRepository,
     @Optional() private readonly archivado?: ArchivadoDocumentalService,
+    @Optional() private readonly nmTmp?:TmpRepository,
+    @Optional() private readonly nmCargas?:CargaSeguraRepository,
+    @Optional() private readonly nmMaterializador?:ArchivadoMaterializacionService,
   ) {}
+
+  private nmDependencias(){
+    if(!this.nmCargas||!this.nmTmp||!this.nmMaterializador)throw new ConflictException('NM_COORDINADOR_NO_DISPONIBLE');
+    return {cargas:this.nmCargas,tmp:this.nmTmp,materializador:this.nmMaterializador};
+  }
+  private nmActor(actor:any){
+    if(![actor?.actorId,actor?.workspaceId].every(v=>Number.isSafeInteger(v)&&v>0)||!actor.requestId)
+      throw new BadRequestException('NM_ACTOR_REQUEST_REQUERIDOS');
+  }
+  async listarPendientesAlmacenNm(
+    query: Record<string, unknown>,
+    actor: {
+      actorId: number;
+      workspaceId: number;
+      requestId: string;
+      empresaCodigo: string;
+      clienteDestinoId: number;
+    },
+  ) {
+    this.nmActor(actor);
+
+    const id = (value: unknown, optional = false): number | null => {
+      if (optional && (value === undefined || value === null))
+        return null;
+      if (
+        typeof value !== 'string' && typeof value !== 'number' ||
+        !/^[1-9][0-9]*$/.test(String(value)) ||
+        !Number.isSafeInteger(Number(value))
+      ) throw new BadRequestException('NM_CONTEXTO_INPUT_INVALIDO');
+      return Number(value);
+    };
+
+    const expedienteId = id(query.expedienteId)!;
+    const documentoBaseId = id(query.documentoBaseId)!;
+    const grupoFacturaId = id(query.grupoFacturaId,true);
+    const guiaDocumentoId = id(query.guiaDocumentoId,true);
+
+    if (!actor.empresaCodigo ||
+        !Number.isSafeInteger(actor.clienteDestinoId) ||
+        actor.clienteDestinoId <= 0 ||
+        (guiaDocumentoId !== null && grupoFacturaId === null))
+      throw new BadRequestException('NM_CONTEXTO_INPUT_INVALIDO');
+
+    const {cargas,tmp} = this.nmDependencias();
+
+    return tmp.lockedBounded(
+      `nm-discovery:${actor.empresaCodigo}:${actor.clienteDestinoId}:${documentoBaseId}`,
+      c => tmp.transaction(c, tx =>
+        cargas.listarPendientesAlmacenNm(tx,{
+          expedienteId,
+          documentoBaseId,
+          grupoFacturaId,
+          guiaDocumentoId,
+          empresaCodigo: actor.empresaCodigo,
+          clienteDestinoId: actor.clienteDestinoId,
+          actorId: actor.actorId,
+          workspaceId: actor.workspaceId,
+        }),true),
+    );
+  }
+
+  async listarPrincipalesAlmacenNm(query:Record<string,unknown>,actor:{actorId:number;workspaceId:number;requestId:string;empresaCodigo:string;clienteDestinoId:number}) {
+    this.nmActor(actor);
+    const texto = String(query.texto ?? '').trim(), offset = Number(query.offset ?? 0), limit = Number(query.limit ?? 21);
+    if (!actor.empresaCodigo || !Number.isSafeInteger(actor.clienteDestinoId) || actor.clienteDestinoId<=0 ||
+      texto.length>200 || !Number.isSafeInteger(offset) || offset<0 || offset>10000 ||
+      !Number.isSafeInteger(limit) || limit<1 || limit>51) throw new BadRequestException('NM_CONSULTA_PRINCIPALES_INVALIDA');
+    const {cargas,tmp}=this.nmDependencias();
+    return tmp.lockedBounded(`nm-principales:${actor.workspaceId}`, c=>tmp.transaction(c,
+      tx=>cargas.listarPrincipalesAlmacenNm(tx,{...actor,texto,offset,limit}),true));
+  }
+
+  async recuperarCargaNm(operacionId:number,actor:{actorId:number;workspaceId:number;requestId:string}){
+    if(!Number.isSafeInteger(operacionId)||operacionId<=0)throw new BadRequestException('NM_OPERACION_ID_INVALIDA');
+    this.nmActor(actor);const {cargas,tmp}=this.nmDependencias();
+    return tmp.lockedBounded(`nm-read:${operacionId}`,c=>tmp.transaction(c,async tx=>{
+      const o=await cargas.leerAlmacenNm(tx,operacionId,actor);
+      const ocr=o.archivoId==null?[]:await tx`SELECT id,estado,metadata FROM documentos.ocr_resultados
+        WHERE archivo_id=${o.archivoId}::integer AND documento_id=${o.documentoId}::integer ORDER BY id DESC`;
+      const [doc]=o.documentoId?await tx`SELECT estado FROM documentos.documentos WHERE id=${o.documentoId}::integer`:[];
+      return {recuperacion:estadoRecuperacionNm({documentoId:o.documentoId,archivoId:o.archivoId,metadata:o.metadata,ocr,documentoEstado:doc?.estado,requiereReconciliacion:o.requiereReconciliacion}),operacionId:o.id,documentoId:o.documentoId,archivoId:o.archivoId,contexto:o.nmContextoAlmacen,
+        revision:o.nmRevisionRecuperacion,borrador:o.metadata?.nmBorrador??null,ocr,
+        confirmacion:o.metadata?.nmConfirmacion??null,requiereReconciliacion:o.requiereReconciliacion};
+    },true));
+  }
+  async guardarBorradorNm(operacionId:number,revision:number,borrador:Record<string,unknown>,actor:{actorId:number;workspaceId:number;requestId:string}){
+    if(!Number.isSafeInteger(operacionId)||operacionId<=0)throw new BadRequestException('NM_OPERACION_ID_INVALIDA');
+    this.nmActor(actor);const {tmp}=this.nmDependencias();
+    if(!Number.isSafeInteger(revision)||revision<0||!borrador||typeof borrador!=='object'||Array.isArray(borrador))throw new BadRequestException('NM_BORRADOR_INPUT_INVALIDO');
+    return tmp.lockedBounded(`nm-draft:${operacionId}`,c=>tmp.transaction(c,async tx=>{
+      const [r]=await tx`SELECT bbti_nm.nm_almacen_guardar_borrador(${operacionId}::bigint,${revision}::bigint,
+        ${JSON.stringify(borrador)}::jsonb,${actor.actorId}::integer,${actor.workspaceId}::integer,${actor.requestId}) AS revision`;
+      return {operacionId,revision:Number(r.revision)};
+    },true));
+  }
+  async confirmarCargaNm(operacionId:number,input:{revision:number;confirmacionId:string;ocrResultadoId?:number|null;metadata:Record<string,any>},
+    actor:{actorId:number;workspaceId:number;requestId:string}){
+    if(!Number.isSafeInteger(operacionId)||operacionId<=0)throw new BadRequestException('NM_OPERACION_ID_INVALIDA');
+    this.nmActor(actor);const {cargas,tmp,materializador}=this.nmDependencias();
+    if(!Number.isSafeInteger(input?.revision)||input.revision<0||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.confirmacionId??'')
+      ||!input.metadata||typeof input.metadata!=='object'||Array.isArray(input.metadata))throw new BadRequestException('NM_CONFIRMACION_INPUT_INVALIDO');
+    const validar=(v:any,depth=0)=>{if(depth>6)throw new BadRequestException('NM_METADATA_INVALIDA');if(v&&typeof v==='object')for(const[k,x]of Object.entries(v)){
+      if(/^(?:nm(?:_|[A-Z]|$)|r2IdentityV2$|r2RecoveryV1$|actorOriginalId$|fencingToken$|documentoBaseId$|grupoFacturaId$|guiaDocumentoId$|expedienteId$)/.test(k))throw new BadRequestException('NM_METADATA_INTERNA_NO_ADMITIDA');validar(x,depth+1);}};
+    validar(input.metadata);
+    const ocrId=input.ocrResultadoId==null?null:Number(input.ocrResultadoId);
+    if(ocrId!==null&&(!Number.isSafeInteger(ocrId)||ocrId<=0))throw new BadRequestException('NM_OCR_NO_CORRESPONDE');
+    // Discovery is authorized; immutable original identity selects the canonical mutex.
+    const original=await tmp.lockedBounded(`nm-discovery:${operacionId}`,c=>tmp.transaction(c,tx=>cargas.leerAlmacenNm(tx,operacionId,actor),true));
+    return tmp.lockedBounded(`${original.workspaceId}:${original.empresaCodigo}:${original.id}`,async c=>{
+      const prepared=await tmp.transaction(c,async tx=>{
+        const o=await cargas.leerAlmacenNm(tx,operacionId,actor),ctx=o.nmContextoAlmacen!;
+        if(!o.documentoId||!o.archivoId||o.requiereReconciliacion||o.metadata?.nmCancelacionPreparada)throw new ConflictException('NM_CONFIRMACION_STALE_O_EN_CONCILIACION');
+        const [estadoDocumento]=await tx`SELECT estado FROM documentos.documentos WHERE id=${o.documentoId}::integer FOR SHARE`;
+        if(estadoRecuperacionNm({documentoId:o.documentoId,archivoId:o.archivoId,metadata:o.metadata,documentoEstado:estadoDocumento?.estado}).estado==='CONFIRMADO_SIN_RESULTADO')
+          throw new ConflictException('NM_CONFIRMADO_SIN_RESULTADO_REQUIERE_CONCILIACION');
+        const metadata=await this.documentosLegacy.prevalidarFormularioNm(tx,o,input.metadata);
+        const payload={metadata:input.metadata,ocrResultadoId:ocrId};
+        if(ctx.tipoDocumental==='NOTA_INGRESO' && !(o.metadata as any)?.nmConfirmacion?.resultado){
+          const reclamo=String(o.metadata?.nmReclamacionId??'');
+          const [r]=await tx`SELECT fingerprint FROM bbti_nm.nm_reclamaciones_documentales WHERE id=${reclamo}::uuid`;
+          if(!r)throw new ConflictException('NM_RECLAMACION_INEXISTENTE');
+          await tx`SELECT bbti_nm.nm_r4_fijar_identidad(${reclamo}::uuid,${r.fingerprint}::text,${JSON.stringify(input.metadata)}::jsonb,
+            ${o.documentoId}::integer,${o.archivoId}::integer,${actor.actorId}::integer,${actor.workspaceId}::integer,${actor.requestId})`;
+        }
+        const [claim]=await tx`SELECT bbti_nm.nm_almacen_reclamar_confirmacion(${o.id}::bigint,${input.revision}::bigint,${input.confirmacionId}::uuid,
+          ${JSON.stringify(payload)}::jsonb,${actor.actorId}::integer,${actor.workspaceId}::integer,${actor.requestId}) AS value`;
+        if(claim.value.resultado)return {replay:claim.value.resultado};
+        const [f]=await tx`SELECT f.*,d.nm_contrato,d.tipo_documental,co.tamano_bytes AS bytes,co.content_type AS documento_mime,
+            pd.tipo_documental AS principal_tipo,pd.numero AS principal_numero
+          FROM documentos.documentos_archivos f JOIN documentos.documentos d ON d.id=f.documento_id
+          JOIN documentos.carga_operaciones co ON co.id=f.carga_operacion_id
+          JOIN documentos.documentos_operativos_principales p ON p.id=${Number(ctx.principalId)}::bigint
+          JOIN documentos.documentos pd ON pd.id=p.documento_id
+          WHERE f.id=${o.archivoId}::integer AND f.documento_id=${o.documentoId}::integer AND d.nm_contrato`;
+        if(!f)throw new ConflictException('NM_CANDIDATO_PROPIO_NO_ACREDITADO');
+        const ruta=resolverMaestroNm({empresa:o.empresaCodigo,tipo:String(ctx.tipoDocumental),numero:String(metadata.numero??''),
+          serie:metadata.serie==null?undefined:String(metadata.serie),ruc:String(metadata.rucEmisor??metadata.rucProveedor??metadata.ruc??''),
+          version:Number(f.version),extension:extensionArchivadoDesdeMime(f.documento_mime),grupoOrigenId:Number(ctx.grupoOrigenId),
+          principal:{tipo:f.principal_tipo,numero:f.principal_numero}});
+        return {o,f,ruta,metadata,claim:claim.value};
+      },true);
+      if('replay'in prepared)return prepared.replay;
+      const {o,f,ruta,metadata,claim}=prepared;
+      return ejecutarConfirmacion(this.archivado,()=>materializador.conMaestroNm(f,ruta,'MAESTRO_RECEPCION',plan=>tmp.transaction(c,async tx=>{
+        const current=await cargas.leerAlmacenNm(tx,operacionId,actor),ctx=current.nmContextoAlmacen!;
+        await tx`SELECT id FROM documentos.grupos_factura WHERE id=${Number(ctx.grupoOrigenId)}::bigint FOR UPDATE NOWAIT`;
+        if(ctx.tipoDocumental==='NOTA_INGRESO')await tx`SELECT bbti_nm.nm_r4_bloquear_reclamacion(${String(current.metadata?.nmReclamacionId)}::uuid)`;
+        const [reserved]=await tx`SELECT bbti_nm.nm_almacen_reclamar_confirmacion(${o.id}::bigint,${input.revision}::bigint,${claim.id}::uuid,
+          ${JSON.stringify({metadata:input.metadata,ocrResultadoId:ocrId})}::jsonb,${actor.actorId}::integer,${actor.workspaceId}::integer,${actor.requestId}) AS value`;
+        if(reserved.value.resultado)return reserved.value.resultado;
+        await materializador.aplicarMaestroNm(tx,plan);
+        const confirmed=await this.documentosLegacy.confirmarAlmacenNmConExecutor(tx,current,metadata,ocrId,actor.actorId);
+        await this.confirmarConExecutor(tx,ocrId??0,{expedienteId:o.expedienteId!,documentoBaseId:Number(ctx.documentoBaseId),grupoFacturaId:Number(ctx.grupoOrigenId)},
+          {usuarioId:actor.actorId,workspaceId:actor.workspaceId,requestId:actor.requestId},confirmed);
+        if(ctx.tipoDocumental==='NOTA_INGRESO'){
+          const claimId=String(current.metadata?.nmReclamacionId);
+          await tx`INSERT INTO documentos.documento_relaciones(documento_origen_id,documento_destino_id,tipo_relacion,nm_principal_id,nm_activa,nm_evidencia)
+            VALUES(${Number(ctx.guiaDocumentoId)}::integer,${o.documentoId}::integer,'guia_ni_oc_os',${Number(ctx.principalId)}::bigint,true,
+              jsonb_build_array(jsonb_build_object('evento','NI_CONFIRMADA','actorEfectivoId',${actor.actorId}::integer,'requestId',${actor.requestId}::text,'fecha',clock_timestamp())))`;
+          const [r]=await tx`SELECT fingerprint FROM bbti_nm.nm_reclamaciones_documentales WHERE id=${claimId}::uuid`;
+          await tx`SELECT bbti_nm.nm_r4_consumir_reclamacion(${claimId}::uuid,${o.documentoId}::integer,${r.fingerprint}::text,
+            ${actor.actorId}::bigint,${actor.workspaceId}::integer,${actor.requestId})`;
+        }
+        const [result]=await tx`SELECT bbti_nm.nm_almacen_registrar_confirmacion(${o.id}::bigint,${claim.id}::uuid,
+          ${o.documentoId}::integer,${o.archivoId}::integer,${actor.actorId}::integer,${actor.workspaceId}::integer,${actor.requestId}) AS value`;
+        return result.value;
+      },true)));
+    });
+  }
 
   execute(
     ocrResultadoId: number,
@@ -108,9 +288,42 @@ export class OrquestarConfirmacionDocumentalV2UseCase {
     }));
   }
 
+  normalizarRecepcionNm(input:RecepcionFacturaNm){return this.asociarGrupoFactura.normalizarRecepcion(input);}
+
+  async prepararFacturaOrdinariaNm(c:any,row:any,input:any,actor:any,fingerprint:string){
+    if(input.tipoDocumental!=='FACTURA'||input.recepcion||input.grupoFacturaId!=null)
+      throw new BadRequestException('NM_FACTURA_ORDINARIA_GRUPO_CLIENTE_NO_ADMITIDO');
+    const {tmp,cargas}=this.nmDependencias();
+    return tmp.transaction(c,async tx=>{
+      const [current]=await tx`SELECT * FROM documentos.carga_operaciones WHERE id=${row.id} FOR UPDATE`;
+      await tmp.assertDocumentalScope(tx,current,input);
+      const contexto=await cargas.contextoAlmacenNm(tx,{...actor,expedienteId:input.expedienteId,documentoBaseId:input.documentoBaseId});
+      const sello=await this.asociarGrupoFactura.prepararFacturaOrdinariaNm(tx,Number(contexto.principalId),Number(row.id),input.metadata,fingerprint,
+        {id:actor.actorId,workspaceId:actor.workspaceId,empresaCodigo:actor.empresaCodigo,clienteDestinoId:actor.clienteDestinoId,requestId:actor.requestId});
+      await tmp.saveDocumentalMetadata(tx,Number(row.id),{...current.metadata,facturaNm:sello,borradorDocumental:input,documentalFingerprint:fingerprint});
+      return sello;
+    },true);
+  }
+
+  async prepararFacturaRecepcionNm(c:any,row:any,input:any,actor:any,fingerprint:string){
+    const {tmp,cargas}=this.nmDependencias();
+    return tmp.transaction(c,async tx=>{
+      await tmp.assertDocumentalScope(tx,row,input);
+      const contexto=await cargas.contextoAlmacenNm(tx,{...actor,expedienteId:input.expedienteId,
+        documentoBaseId:input.documentoBaseId,grupoFacturaId:input.recepcion.grupoFundadorId});
+      const usuario={id:actor.actorId,workspaceId:actor.workspaceId,empresaCodigo:actor.empresaCodigo,
+        clienteDestinoId:actor.clienteDestinoId,requestId:actor.requestId};
+      const r=await this.asociarGrupoFactura.prepararRecepcionNm(tx,Number(contexto.principalId),input.recepcion,{metadata:input.metadata},fingerprint,usuario);
+      await tx`SELECT bbti_nm.nm_r4_vincular_carga(${r.id}::uuid,${row.id}::bigint,${actor.actorId}::bigint,
+        ${actor.workspaceId}::integer,${actor.requestId})`;
+      return {reclamacionId:r.id,principalId:Number(contexto.principalId),fingerprint,
+        grupoFacturaId:Number(input.recepcion.grupoFundadorId),cargaOperacionId:Number(row.id)};
+    },true);
+  }
+
   async integrarTemporalConExecutor(tx: SqlExecutor, confirmado: any,
-    input: ConfirmacionDocumentalIntegradaInput, audit: ConfirmacionDocumentalAudit) {
-    return this.confirmarConExecutor(tx, Number(confirmado.ocrResultado?.id ?? 0), input, audit, confirmado);
+    input: ConfirmacionDocumentalIntegradaInput, audit: ConfirmacionDocumentalAudit, facturaOrdinaria?:any) {
+    return this.confirmarConExecutor(tx, Number(confirmado.ocrResultado?.id ?? 0), input, audit, confirmado,facturaOrdinaria);
   }
 
   private async confirmarConExecutor(
@@ -119,7 +332,9 @@ export class OrquestarConfirmacionDocumentalV2UseCase {
     input: ConfirmacionDocumentalIntegradaInput,
     audit: ConfirmacionDocumentalAudit,
     confirmadoPrevio?: any,
+    facturaOrdinaria?:any,
   ) {
+      await exigirAdmisionEconomica(tx,{grupoFacturaId:input.grupoFacturaId,tipoRelacion:input.tipoRelacion});
       const confirmado = confirmadoPrevio ?? await this.documentosLegacy.confirmarOcrResultadoConExpedienteConExecutor(
         tx,
         ocrResultadoId,
@@ -152,7 +367,7 @@ export class OrquestarConfirmacionDocumentalV2UseCase {
       if (!esPrincipalOperativoV2 && !esFacturaGrupoV2 && !esAdjuntoGrupoV2) {
         const id = documentoId;
         if (Number.isSafeInteger(id)&&id>0) await this.archivado?.registrarDocumentoConfirmado(tx,id,audit.usuarioId??null,'CONFIRMACION_DOCUMENTAL',
-          confirmado.ocrResultado?.archivo_id?Number(confirmado.ocrResultado.archivo_id):undefined);
+          confirmado.ocrResultado?.archivo_id?Number(confirmado.ocrResultado.archivo_id):undefined,audit.workspaceId??undefined);
         return {
           ...confirmado,
           documentalV2: null,
@@ -161,6 +376,7 @@ export class OrquestarConfirmacionDocumentalV2UseCase {
 
       const usuario = {
         id: audit.usuarioId ?? null,
+        workspaceId:audit.workspaceId??null,
         empresaCodigo: String(expediente?.empresaCodigo ?? '').trim().toUpperCase(),
         clienteDestinoId: Number(expediente?.clienteDestinoId ?? NaN),
         requestId: audit.requestId ?? null,
@@ -246,11 +462,18 @@ export class OrquestarConfirmacionDocumentalV2UseCase {
       let documentoGrupoFactura: any = null;
 
       if (esFacturaGrupoV2) {
+        if(facturaOrdinaria&&Number(facturaOrdinaria.principalId)!==Number(principal.documentoOperativoPrincipal.id))
+          throw new ConflictException('NM_FACTURA_ORDINARIA_PRINCIPAL_DIFERENTE');
         if (input.origenObligacion !== 'ORDEN_PAGO') {
-          grupoFactura = await this.asociarGrupoFactura.execute(
+          grupoFactura = input.recepcion
+            ? await this.asociarGrupoFactura.confirmarRecepcionNm(tx,input.recepcion.reclamacionId,documentoId,usuario)
+            : facturaOrdinaria
+            ? await this.asociarGrupoFactura.confirmarFacturaOrdinariaNm(tx,facturaOrdinaria,documentoId,usuario)
+            : await this.asociarGrupoFactura.execute(
             {
               documentoOperativoPrincipalId: principal.documentoOperativoPrincipal.id,
               facturaDocumentoId: documentoId,
+              ...(input.recepcion?{recepcion:input.recepcion}:{}),
               usuario,
             },
             tx,
@@ -308,7 +531,7 @@ export class OrquestarConfirmacionDocumentalV2UseCase {
       const documentoArchivo = documentoId;
       if (Number.isSafeInteger(documentoArchivo) && documentoArchivo>0)
         await this.archivado?.registrarDocumentoConfirmado(tx,documentoArchivo,audit.usuarioId??null,'CONFIRMACION_DOCUMENTAL',
-          confirmado.ocrResultado?.archivo_id?Number(confirmado.ocrResultado.archivo_id):undefined);
+          confirmado.ocrResultado?.archivo_id?Number(confirmado.ocrResultado.archivo_id):undefined,audit.workspaceId??undefined);
       return {
         ...confirmado,
         documentalV2: {

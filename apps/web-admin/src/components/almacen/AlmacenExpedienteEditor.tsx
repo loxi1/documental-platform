@@ -1,8 +1,14 @@
 "use client";
+import { VincularGuiaModal } from './VincularGuiaModal';
+
+import { cargarDocumentoAlmacenNm, recuperarCargaAlmacenNm, listarCargasAlmacenNm,
+  guardarBorradorAlmacenNm, confirmarCargaAlmacenNm, prepararRecuperacionAlmacenNm,
+  type ConfirmacionCargaAlmacenNm, type TipoAlmacenNm } from "@/services/almacen-nm";
+import { esMembresiaOperativa, resolverGuiaNiDelGrupo } from "../../lib/almacen-guia-ni";
 
 import { getRecuperacionAlmacen, confirmarRecuperacionAlmacen, type PendienteAlmacen, type ContextoRecuperacionAlmacen } from '@/services/almacen-recuperacion';
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, FilePlus2, FileText, History, Pencil, Save, Trash2, X } from "lucide-react";
@@ -33,7 +39,7 @@ import {
 } from "@/services/carga-segura";
 import { agregarArchivoComoVersion, actualizarDocumentoManual, getDocumentoArchivos, subirArchivoVersion } from "@/services/documentos";
 import { getDocumentoArchivoPreviewUrl } from "@/services/documentos-preview";
-import { getWorkspaceDocumentalV2 } from "@/services/documental-v2-workspace";
+import { getDocumentosCandidatosGrupoFacturaV2, asociarDocumentoGrupoFacturaV2, getWorkspaceDocumentalV2 } from "@/services/documental-v2-workspace";
 import { getOcrResultado, getOcrResultados } from "@/services/ocr-resultados";
 import {
   entityVista,
@@ -41,6 +47,7 @@ import {
   getGrupoDocumentoPrincipalDocumentoId,
   getGrupoFacturaDocumentoId,
   getGrupoFacturaLabel,
+  getGrupoNmFase,
   getGrupoFacturaPersistidoId,
   getGruposFactura,
 } from "@/components/documental-v2/workspace-v2-utils";
@@ -222,9 +229,9 @@ function isArchivoVersionOperativa(
   tipoDocumental?: string,
 ) {
   const estado = normalizeCompare(archivo?.estado);
-  // An operative invoice's original upload remains "subido" after confirmation.
+  // Confirmed invoice/Guide originals may retain the upload state "subido".
   // Unpromoted version uploads are not operative representations.
-  return estado === "ACTIVO" || (tipoDocumental === "FACTURA" && estado === "SUBIDO" &&
+  return estado === "ACTIVO" || (["FACTURA", "GUIA_REMISION", "GUIA"].includes(tipoDocumental ?? "") && estado === "SUBIDO" &&
     normalizeCompare(archivo?.tipo_version) === "ORIGINAL" &&
     normalizeCompare(archivo?.origen_archivo) !== "UPLOAD_VERSION_CANDIDATA");
 }
@@ -609,6 +616,7 @@ function DocumentoResumen({
   onVersiones,
   onQuitar,
   puedeModificar = false,
+  soloAcciones = false,
   loadingArchivoId,
 }: {
   doc?: DocumentoVinculado | null;
@@ -619,6 +627,7 @@ function DocumentoResumen({
   onVersiones?: (doc: DocumentoVinculado) => void;
   onQuitar?: (doc: DocumentoVinculado) => void;
   puedeModificar?: boolean;
+  soloAcciones?: boolean;
   loadingArchivoId?: string | null;
 }) {
   const documentoId = doc ? getDocumentoId(doc) : "";
@@ -629,7 +638,7 @@ function DocumentoResumen({
   );
 
   const versionesQuery = useQuery({
-    queryKey: ["almacen-documento-versiones-contador", documentoId],
+    queryKey: ["almacen-documento-versiones-contador", String(documentoId)],
     queryFn: () => getDocumentoArchivos(documentoId),
     enabled: versionableEnAlmacen,
   });
@@ -654,20 +663,8 @@ function DocumentoResumen({
   const archivoId = getArchivoId(doc as Record<string, unknown>);
   const abriendo = Boolean(archivoId && loadingArchivoId === archivoId);
 
-  return (
-    <div className={`mt-3 rounded-lg border px-3 py-2 text-xs ${visual.className}`}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="truncate font-semibold text-foreground">{summary.title}</div>
-          <div className="mt-1 truncate text-muted-foreground">{summary.providerLine}</div>
-          {summary.details ? <div className="mt-1 text-muted-foreground">{summary.details}</div> : null}
-        </div>
-        <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${visual.badgeClassName}`}>
-          {visual.label}
-        </span>
-      </div>
-
-      <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+  const acciones = (
+    <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
         <Button
           type="button"
           variant="ghost"
@@ -676,7 +673,7 @@ function DocumentoResumen({
           title="Ver documento"
           aria-label="Ver documento"
           onClick={() => onVer?.(doc)}
-          disabled={abriendo}
+          disabled={abriendo || !onVer}
         >
           <Eye className="h-3.5 w-3.5" />
         </Button>
@@ -701,6 +698,7 @@ function DocumentoResumen({
         {documentoId &&
         ["FACTURA", "GUIA_REMISION", "GUIA"].includes(tipoDocumentalActual) ? (
           <>
+            {onAgregarVersion ? (
             <Button
               type="button"
               variant="ghost"
@@ -708,11 +706,13 @@ function DocumentoResumen({
               className="h-7 gap-1 px-2"
               title="Agregar versión"
               aria-label="Agregar versión"
+              disabled={!onAgregarVersion}
               onClick={() => onAgregarVersion?.(doc)}
             >
               <FilePlus2 className="h-3.5 w-3.5" />
               Agregar versión
             </Button>
+            ) : null}
 
           <Button
             type="button"
@@ -721,6 +721,7 @@ function DocumentoResumen({
             className="h-7 gap-1 px-2"
             title={`Versiones (${cantidadVersionesOperativas})`}
             aria-label={`Versiones (${cantidadVersionesOperativas})`}
+            disabled={!onVersiones}
             onClick={() => onVersiones?.(doc)}
           >
             <History className="h-3.5 w-3.5" />
@@ -746,6 +747,24 @@ function DocumentoResumen({
           </Button>
         ) : null}
       </div>
+  );
+
+  if (soloAcciones) return acciones;
+
+  return (
+    <div className={`mt-1 rounded-lg border px-3 py-2 text-xs ${visual.className}`}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="truncate font-semibold text-foreground">{summary.title}</div>
+          <div className="mt-1 truncate text-muted-foreground">{summary.providerLine}</div>
+          {summary.details ? <div className="mt-1 text-muted-foreground">{summary.details}</div> : null}
+        </div>
+        <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${visual.badgeClassName}`}>
+          {visual.label}
+        </span>
+      </div>
+
+      {acciones}
     </div>
   );
 }
@@ -776,7 +795,7 @@ function DocumentosExistentes({
   if (!ordenados.length) return <DocumentoResumen option={option} />;
 
   return (
-    <div className="mt-3 space-y-2">
+    <div className="mt-3 space-y-3">
       {ordenados.map((doc, index) => (
         <DocumentoResumen
           key={String(doc.documento_id ?? doc.documentoId ?? index)}
@@ -945,6 +964,17 @@ export function AlmacenExpedienteEditor({ id }: { id: string | number }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const ocrRecoveryRef = useRef<OcrRecoveryIdentity | null>(null);
   const recoveryGenerationRef = useRef(0);
+  const router = useRouter();
+  const autoRecuperadaRef = useRef<string | null>(null);
+  const guiaDestinoRef = useRef<number | null>(null);
+  const nmAbiertoRef = useRef<{
+    operacionId: number; expedienteId: number; documentoBaseId: number; grupoVistaId: number;
+    revision: number; confirmacionId: string; ocrResultadoId: number | null;
+    sello: ConfirmacionCargaAlmacenNm | null;
+  } | null>(null);
+  const [modalGuiaAbierto, setModalGuiaAbierto] = useState(false);
+  const [consultaGuiaId, setConsultaGuiaId] = useState<number|null>(null);
+
   const [modalAbierto, setModalAbierto] = useState(false);
   const [resultadoModal, setResultadoModal] = useState<ProcesarOcrResultado | null>(null);
   const [accionActual, setAccionActual] = useState<AccionAlmacen | null>(null);
@@ -981,6 +1011,10 @@ export function AlmacenExpedienteEditor({ id }: { id: string | number }) {
   useEffect(() => {
     recoveryGenerationRef.current += 1;
     ocrRecoveryRef.current = null;
+    nmAbiertoRef.current = null;
+    guiaDestinoRef.current = null;
+    setModalAbierto(false);
+    setModalGuiaAbierto(false);
   }, [id, grupoFacturaId]);
 
   useEffect(() => {
@@ -1018,32 +1052,48 @@ export function AlmacenExpedienteEditor({ id }: { id: string | number }) {
       ? getGrupoFacturaDocumentoId(grupoFacturaSeleccionado)
       : null,
   );
-  const contextoV2Listo =
+  const nmFase = getGrupoNmFase(grupoFacturaSeleccionado);
+
+  const contextoDocumentalListo =
     !workspaceQuery.isLoading &&
     !workspaceQuery.isError &&
     grupoFacturaId !== null &&
     grupoFacturaSeleccionado !== null &&
-    documentoBaseId !== null &&
-    facturaDocumentoId !== null;
+    documentoBaseId !== null;
+
+  const recepcionSinFactura =
+    contextoDocumentalListo &&
+    facturaDocumentoId === null &&
+    nmFase === "SIN_FACTURA";
+
+  // El contexto SIN_FACTURA opera por recepción, sin inventar Factura ni periodo.
+  const contextoV2Listo =
+    contextoDocumentalListo &&
+    (facturaDocumentoId !== null || nmFase === "SIN_FACTURA" || nmFase === "RESERVADA");
   const contextoV2Mensaje = workspaceQuery.isLoading
     ? "Validando el grupo documental seleccionado..."
     : workspaceQuery.isError
       ? "No se pudo consultar la trazabilidad documental. Regrese a Almacén y vuelva a abrir la operación desde el grupo correspondiente."
       : grupoFacturaId === null
-        ? "Falta seleccionar una factura para recepción. Regrese a Almacén y vuelva a abrir la operación desde el grupo correspondiente."
+        ? "Falta seleccionar un grupo documental. Regrese a Almacén y vuelva a abrir la recepción correspondiente."
         : !grupoFacturaSeleccionado
           ? "El grupo documental indicado no pertenece al expediente abierto."
           : documentoBaseId === null
             ? "No se pudo resolver la OC/OS asociada a esta recepción."
-            : facturaDocumentoId === null
-              ? "No se pudo resolver la factura asociada a esta recepción."
-              : null;
+            : recepcionSinFactura
+              ? "Recepción Sin Factura: adjunte o recupere una Guía."
+              : nmFase === "RESERVADA"
+                ? "Recepción reservada: recupere su carga pendiente."
+                : nmFase === "SIN_FACTURA"
+                  ? "El estado de la recepción no coincide con su contexto documental."
+                  : facturaDocumentoId === null
+                    ? "No se pudo resolver la factura asociada a esta recepción."
+                    : null;
   function requireContextoV2() {
     if (
       !contextoV2Listo ||
       grupoFacturaId === null ||
-      documentoBaseId === null ||
-      facturaDocumentoId === null
+      documentoBaseId === null
     ) {
       throw new Error(
         contextoV2Mensaje ??
@@ -1083,7 +1133,7 @@ export function AlmacenExpedienteEditor({ id }: { id: string | number }) {
       grupoActual ? getGrupoFacturaDocumentoId(grupoActual) : null,
     );
 
-    if (!grupoActual || documentoBaseActual === null || facturaDocumentoActual === null) {
+    if (!grupoActual || documentoBaseActual === null || (facturaDocumentoActual === null && getGrupoNmFase(grupoActual) !== "SIN_FACTURA")) {
       throw new Error(
         "El contexto documental cambió durante la recuperación. Vuelva a abrir la recepción desde el grupo correspondiente.",
       );
@@ -1263,6 +1313,7 @@ export function AlmacenExpedienteEditor({ id }: { id: string | number }) {
       queryClient.invalidateQueries({ queryKey: ['almacen-ocr-pendientes-grupo', String(expedienteId)] }),
       queryClient.invalidateQueries({ queryKey: ['expediente-documentos', String(expedienteId)] }),
       queryClient.invalidateQueries({ queryKey: ['almacen-editor-workspace-v2', String(expedienteId)] }),
+      queryClient.invalidateQueries({ queryKey: ['almacen-nm-pendientes', String(expedienteId)] }),
       queryClient.invalidateQueries({ queryKey: ['almacen-documento-versiones-contador'] }),
       queryClient.invalidateQueries({ queryKey: ['ocr-resultados'] }),
     ]);
@@ -1476,6 +1527,13 @@ export function AlmacenExpedienteEditor({ id }: { id: string | number }) {
 
   const documentos = documentosQuery.data ?? [];
 
+  // C06 may finish in Compras while this workspace remains cached. Shared
+  // document refreshes must invalidate membership projections and discovery too.
+  useEffect(() => {
+    void queryClient.invalidateQueries({ queryKey: ['almacen-editor-workspace-v2', String(id)] });
+    void queryClient.invalidateQueries({ queryKey: ['almacen-nm-pendientes', String(id)] });
+  }, [documentosQuery.dataUpdatedAt, id, queryClient]);
+
 
 const principalGrupoSeleccionado = grupoFacturaSeleccionado
     ? msiiEditorPrincipalGrupoLabel([workspaceQuery.data, documentos], documentoBaseId)
@@ -1496,7 +1554,7 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
       ids.add(String(facturaDocumentoId));
     }
 
-    for (const adjunto of getAdjuntosGrupo(grupoFacturaSeleccionado)) {
+    for (const adjunto of getAdjuntosGrupo(grupoFacturaSeleccionado).filter(esMembresiaOperativa)) {
       const vista = entityVista<Record<string, unknown>>(adjunto);
       const documentoId = getDocumentoId(vista as DocumentoVinculado);
       if (documentoId) {
@@ -1514,7 +1572,9 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
 
   const documentosPorRelacionVisibles = useMemo(() => {
     if (!documentosGrupoSeleccionadoIds) {
-      return documentosPorRelacion;
+      return grupoFacturaId === null
+        ? documentosPorRelacion
+        : new Map<string, DocumentoVinculado[]>();
     }
 
     const visibles = new Map<string, DocumentoVinculado[]>();
@@ -1533,7 +1593,136 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
     }
 
     return visibles;
-  }, [documentosPorRelacion, documentosGrupoSeleccionadoIds]);
+  }, [documentosPorRelacion, documentosGrupoSeleccionadoIds, grupoFacturaId]);
+
+  const relacionesGuiaNiVisibles = useMemo(() => {
+    const relaciones = new Map<
+      string,
+      ReturnType<typeof resolverGuiaNiDelGrupo>
+    >();
+
+    if (
+      !contextoDocumentalListo ||
+      grupoFacturaId === null ||
+      nmFase === "RESERVADA"
+    ) {
+      return relaciones;
+    }
+
+    const guias =
+      documentosPorRelacionVisibles.get("adjunto_guia") ?? [];
+
+    for (const guia of guias) {
+      const guiaId = getDocumentoId(guia);
+      const id = positiveInteger(guiaId);
+
+      if (!guiaId || id === null) continue;
+
+      relaciones.set(
+        guiaId,
+        resolverGuiaNiDelGrupo(
+          grupoFacturaSeleccionado,
+          grupoFacturaId,
+          id,
+        ),
+      );
+    }
+
+    return relaciones;
+  }, [
+    contextoDocumentalListo,
+    grupoFacturaId,
+    grupoFacturaSeleccionado,
+    nmFase,
+    documentosPorRelacionVisibles,
+  ]);
+
+  const notasIngresoVinculadas = useMemo(() => {
+    const ids = new Set<string>();
+
+    for (const relacion of relacionesGuiaNiVisibles.values()) {
+      if (
+        relacion.estado === "EXPLICITA" &&
+        relacion.documentoId !== null
+      ) {
+        ids.add(String(relacion.documentoId));
+      }
+    }
+
+    return ids;
+  }, [relacionesGuiaNiVisibles]);
+
+  function renderNotaIngresoDeGuia(guia: DocumentoVinculado) {
+    const guiaId = getDocumentoId(guia);
+    const relacion = guiaId
+      ? relacionesGuiaNiVisibles.get(guiaId)
+      : undefined;
+
+    const mensaje = (texto: string) => (
+      <div className="mt-3 rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+        {texto}
+      </div>
+    );
+
+    if (!relacion || relacion.estado === "NO_CONSULTADA") {
+      return mensaje("Vinculación pendiente de consulta.");
+    }
+
+    if (relacion.estado === "INCONSISTENTE") {
+      return mensaje("No se pudo verificar la vinculación.");
+    }
+
+    if (relacion.estado === "NO_ACREDITADA") {
+      const optionNi = DOCUMENTO_ALMACEN_ADJUNTO_OPTIONS.find(x => normalizeTipoDocumentalParaBackend(x.tipoEsperado) === 'NOTA_INGRESO');
+      return <div className="mt-3 flex min-h-32 flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed bg-background p-4 text-center text-sm">
+        <p className="text-muted-foreground">Sin nota de ingreso</p>
+        {optionNi && guiaId && <Button type="button" variant="outline" size="sm" className="h-8 gap-2 px-3" disabled={!contextoV2Listo || modalAbierto}
+          onClick={() => iniciarSeleccionArchivo(optionNi, Number(guiaId))}>
+          <FilePlus2 className="h-4 w-4" aria-hidden="true" />
+          Adjuntar NI
+        </Button>}
+      </div>;
+    }
+
+    const option = DOCUMENTO_ALMACEN_ADJUNTO_OPTIONS.find(
+      item =>
+        normalizeTipoDocumentalParaBackend(item.tipoEsperado) ===
+        "NOTA_INGRESO",
+    );
+
+    const documento = relacion.documento;
+
+    if (
+      !option ||
+      !documento ||
+      relacion.documentoId === null ||
+      getDocumentoId(documento) !== String(relacion.documentoId) ||
+      getTipoDocumentalDoc(documento) !== "NOTA_INGRESO"
+    ) {
+      return mensaje("No se pudo verificar la nota de ingreso vinculada.");
+    }
+
+    const archivoId = positiveInteger(documento.archivoId);
+
+    return (
+      <DocumentoResumen
+        doc={{
+          ...documento,
+          fecha_emision: documento.fechaEmision,
+          razon_social_emisor: documento.razonSocialEmisor,
+          ruc_emisor: documento.rucEmisor,
+        }}
+        option={option}
+        onVer={
+          archivoId !== null
+            ? doc => abrirAdjuntoModal(doc, "ver", String(archivoId))
+            : undefined
+        }
+        puedeModificar={false}
+        loadingArchivoId={previewLoadingId}
+      />
+    );
+  }
 
   const actualizarAdjuntoMutation = useMutation({
     mutationFn: async ({ doc, form }: { doc: DocumentoVinculado; form: AlmacenEditForm }) => {
@@ -1626,7 +1815,83 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
     },
   });
 
-  const cargaRealMutation = useMutation<ProcesarOcrResultado, Error, UploadYProcesarArgs>({
+  async function cargarModalNm(operacionId: number, accion: AccionAlmacen, generation: number) {
+    const contexto = requireContextoV2();
+    const r = await recuperarCargaAlmacenNm(operacionId);
+    ensureRecoveryGeneration(generation);
+    const inicial = prepararRecuperacionAlmacenNm(r, { expedienteId: Number(id), documentoBaseId: contexto.documentoBaseId });
+    const tipo = normalizeTipoDocumentalParaBackend(accion.tipoEsperado);
+    if (r.contexto.tipoDocumental !== tipo || (tipo === 'GUIA_REMISION' && Number(r.contexto.grupoOrigenId) !== contexto.grupoFacturaId) ||
+        (tipo === 'NOTA_INGRESO' && Number(r.contexto.guiaDocumentoId) !== guiaDestinoRef.current))
+      throw new Error('La carga no corresponde a la Guía o recepción seleccionada.');
+    const confirmacionId = inicial.confirmacionId ?? crypto.randomUUID();
+    nmAbiertoRef.current = { operacionId, expedienteId: Number(id), documentoBaseId: contexto.documentoBaseId,
+      grupoVistaId: contexto.grupoFacturaId, revision: r.revision, confirmacionId,
+      ocrResultadoId: inicial.ocrResultadoId,
+      sello: inicial.sellada ? { revision: r.revision, confirmacionId, ocrResultadoId: inicial.ocrResultadoId, metadata: inicial.metadata } : null };
+    return { archivoId: r.archivoId, documentoId: r.documentoId, tipoDocumental: tipo,
+      ocrResultadoId: inicial.ocrResultadoId, metadata: inicial.metadata } as unknown as ProcesarOcrResultado;
+  }
+
+  const guiasActivasPendientesNm = useMemo(() =>
+    (documentosPorRelacionVisibles.get('adjunto_guia') ?? [])
+      .map(getDocumentoId).filter(value => positiveInteger(value) !== null).sort(),
+    [documentosPorRelacionVisibles]);
+  const pendientesNmQuery = useQuery({
+    queryKey: ['almacen-nm-pendientes', String(id), documentoBaseId, grupoFacturaId, guiasActivasPendientesNm],
+    enabled: contextoV2Listo && documentoBaseId !== null && grupoFacturaId !== null,
+    queryFn: async () => {
+      const ctx = requireContextoV2();
+      const listas = await Promise.all([listarCargasAlmacenNm({ expedienteId: Number(id), documentoBaseId: ctx.documentoBaseId,
+        grupoFacturaId: ctx.grupoFacturaId }), ...guiasActivasPendientesNm.map(guia => listarCargasAlmacenNm({ expedienteId: Number(id),
+          documentoBaseId: ctx.documentoBaseId, grupoFacturaId: ctx.grupoFacturaId, guiaDocumentoId: Number(guia) }))]);
+      return Array.from(new Map(listas.flat().map(r => [r.operacionId, r])).values());
+    },
+  });
+
+  async function recuperarPendienteNm(fila: NonNullable<typeof pendientesNmQuery.data>[number]) {
+    const option = DOCUMENTO_ALMACEN_ADJUNTO_OPTIONS.find(x => normalizeTipoDocumentalParaBackend(x.tipoEsperado) === fila.tipoDocumental);
+    if (!option) return;
+    const generation = ++recoveryGenerationRef.current;
+    guiaDestinoRef.current = fila.guiaDocumentoId;
+    setVersionDocumentoDestinoId(null); setRecuperacionAbierta(null);
+    try {
+      const accion: AccionAlmacen = { ...option, grupo: 'adjunto' };
+      const resultado = await cargarModalNm(fila.operacionId, accion, generation);
+      setAccionActual(accion); setResultadoModal(resultado); setModalAbierto(true);
+    } catch (error) { setMensajeValidacion((error as Error).message); }
+  }
+
+  const operacionSolicitada = positiveInteger(searchParams.get('operacionId'));
+  useEffect(() => {
+    if (!contextoV2Listo || !operacionSolicitada || !pendientesNmQuery.data) return;
+    const key = `${id}:${grupoFacturaId}:${operacionSolicitada}`;
+    if (autoRecuperadaRef.current === key) return;
+    const fila = pendientesNmQuery.data.find(x => x.operacionId === operacionSolicitada);
+    if (!fila) return;
+    autoRecuperadaRef.current = key;
+    void recuperarPendienteNm(fila);
+  }, [id, grupoFacturaId, operacionSolicitada, contextoV2Listo, pendientesNmQuery.data]);
+
+  function comprobarModalNm() {
+    const abierto = nmAbiertoRef.current, ctx = requireContextoV2();
+    if (!abierto || abierto.expedienteId !== Number(id) || abierto.documentoBaseId !== ctx.documentoBaseId || abierto.grupoVistaId !== ctx.grupoFacturaId)
+      throw new Error('El contexto documental cambió; recupere la operación desde su recepción.');
+    return abierto;
+  }
+
+  function metadataModalNm(form: OcrValidationFormState) {
+    const metadata = buildMetadataDesdeFormulario(form, { clienteAbreviatura: empresa, rucComprador });
+    // El servidor conserva el contexto original. El formulario sólo envía datos documentales.
+    const { contextoValidacion: _contexto, ...datos } = metadata;
+    return datos;
+  }
+
+  function consultarGuiasVinculables() {
+    requireContextoV2(); setConsultaGuiaId(null); setModalGuiaAbierto(true);
+  }
+
+  const cargaRealMutation = useMutation<ProcesarOcrResultado | null, Error, UploadYProcesarArgs>({
     mutationFn: async ({ accion, file }) => {
       const contextoV2 = requireContextoV2();
       const recoveryGeneration = recoveryGenerationRef.current + 1;
@@ -1637,111 +1902,38 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
       setProcessingError(null);
       setProcessingStep("prevalidating");
 
-      const clienteAbreviatura = text(
-        (expediente as any)?.empresa_codigo ??
-          (expediente as any)?.empresaCodigo ??
-          (expediente as any)?.cliente_abreviatura ??
-          (expediente as any)?.clienteAbreviatura,
-        "",
-      );
-
-      if (!clienteAbreviatura) {
-        throw new Error("No se pudo resolver clienteAbreviatura del expediente.");
+      const tipoDocumental = normalizeTipoDocumentalParaBackend(accion.tipoEsperado) as TipoAlmacenNm;
+      if (!['GUIA_REMISION', 'NOTA_INGRESO'].includes(tipoDocumental)) throw new Error('Tipo de recepción inválido.');
+      const admission = await cargarDocumentoAlmacenNm({
+        expedienteId: Number(id), documentoBaseId: contextoV2.documentoBaseId,
+        grupoFacturaId: contextoV2.grupoFacturaId, guiaDocumentoId: guiaDestinoRef.current,
+        tipoDocumental, recepcionIntencion: 'RECUPERAR_O_CREAR', aperturaClave: null,
+      }, file, crearCargaSeguraIdempotencyKey('editar', id, 'almacen'));
+      ensureRecoveryGeneration(recoveryGeneration);
+      if (['CONSULTAR_VINCULAR','RECUPERAR_DOCUMENTO'].includes(admission.accion) && tipoDocumental === 'GUIA_REMISION') {
+        setConsultaGuiaId(admission.documentoId); setModalGuiaAbierto(true); setProcessingStep('idle'); return null;
       }
-
-      const tipoEsperado = normalizeTipoDocumentalParaBackend(
-        accion.tipoEsperado,
-      ) as CargaGuiadaPayloadPreview["tipoEsperado"];
-      const canalIngreso =
-        accion.tipoRelacionSugerida === "adjunto_nota_ingreso"
-          ? "ALMACEN_LEGACY_UPLOAD_NOTA_INGRESO"
-          : "ALMACEN_LEGACY_UPLOAD_GUIA";
-
-      const uploadPayload: CargaGuiadaPayloadPreview = {
-        areaOrigen: "ALMACEN",
-        clienteAbreviatura,
-        tipoEsperado,
-        expedienteId: id,
-        documentoBaseId: contextoV2.documentoBaseId,
-        grupoFacturaId: contextoV2.grupoFacturaId,
-        tipoRelacionSugerida:
-          accion.tipoRelacionSugerida as CargaGuiadaPayloadPreview["tipoRelacionSugerida"],
-        canalIngreso,
-        observacion: `Carga legacy desde Almacén: ${accion.label}`,
-        esPrincipal: false,
-      };
-
-      const prevalidacion = await prevalidarDocumentoGuiado(uploadPayload, file);
-
-      if (prevalidacion.accionSugerida !== "cargar_nuevo") {
-        throw new Error(
-          prevalidacion.motivo ||
-            `La prevalidación detuvo la carga: ${
-              prevalidacion.accionSugerida || "acción no determinada"
-            }.`,
-        );
+      if (admission.requiereReconciliacion || ['CANCELADA','CONCILIAR_SIN_PUT'].includes(admission.accion)) {
+        throw new Error('La operación existente requiere consulta o conciliación; no se repetirá carga ni OCR. Actualice pendientes.');
       }
-
-      setProcessingStep("uploading");
-      const uploadResponse = await subirDocumentoCargaSegura(uploadPayload, file, {
-        idempotencyKey: crearCargaSeguraIdempotencyKey(
-          "editar",
-          id,
-          "almacen",
-        ),
-      });
-      const uploadRecord = uploadResponse as Record<string, unknown>;
-      const archivoId = getArchivoId(uploadRecord);
-      const documentoId = getUploadDocumentoId(uploadRecord);
-
-      if (!archivoId) {
-        throw new Error("El upload no devolvió archivoId.");
-      }
-
-      ocrRecoveryRef.current = {
-        archivoId,
-        documentoId,
-        accion,
-        filename: file.name,
-      };
-
-      setProcessingStep("processing_ocr");
-
-      try {
-        const resultado = await procesarArchivoOcr(archivoId, {
-          tipoEsperado,
-          areaOrigen: "ALMACEN",
-          clienteAbreviatura,
-          expedienteId: id,
-          documentoBaseId: contextoV2.documentoBaseId,
-          tipoRelacionSugerida: accion.tipoRelacionSugerida,
-          canalIngreso,
-          reprocesar: false,
-        });
-
-        ensureRecoveryGeneration(recoveryGeneration);
-        ocrRecoveryRef.current = null;
-        setProcessingStep("preparing_preview");
-
-        return buildResultadoConContexto(resultado, accion, {
-          archivoId,
-          filename: file.name,
-          uploadResponse: uploadRecord,
-        });
-      } catch (error) {
-        if (!isRecoverableOcrTimeout(error)) throw error;
-
-        ensureRecoveryGeneration(recoveryGeneration);
-        const recovery = ocrRecoveryRef.current;
-        if (!recovery || recovery.archivoId !== archivoId) {
-          throw new Error("No se conservó una identidad válida para recuperar el OCR tardío.");
+      // OCR sólo al crear una Guía; recuperar o reintentar nunca solicita OCR.
+      if (admission.nuevoDocumento && tipoDocumental === 'GUIA_REMISION' && admission.archivoId) {
+        setProcessingStep('processing_ocr');
+        try {
+          await procesarArchivoOcr(String(admission.archivoId), { tipoEsperado: tipoDocumental,
+            areaOrigen: 'ALMACEN', clienteAbreviatura: empresa, expedienteId: id,
+            documentoBaseId: contextoV2.documentoBaseId, tipoRelacionSugerida: accion.tipoRelacionSugerida,
+            canalIngreso: 'ALMACEN_LEGACY_UPLOAD_GUIA', reprocesar: false });
+        } catch (error) {
+          if (!isRecoverableOcrTimeout(error)) throw error;
         }
-
-        setProcessingStep("processing_ocr");
-        return recuperarOcrPersistido(recovery, recoveryGeneration);
       }
+      ensureRecoveryGeneration(recoveryGeneration);
+      return cargarModalNm(admission.operacionId, accion, recoveryGeneration);
+
     },
     onSuccess: (resultado, { accion }) => {
+      if (!resultado) return;
       recoveryGenerationRef.current += 1;
       ocrRecoveryRef.current = null;
       const empresaActual = text((expediente as any)?.empresa_codigo ?? (expediente as any)?.empresaCodigo, "");
@@ -1754,7 +1946,9 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
       setProcessingStep("ready");
       queryClient.invalidateQueries({ queryKey: ["expediente-documentos", String(id)] });
 
+      const generation = recoveryGenerationRef.current;
       window.setTimeout(() => {
+        if (generation !== recoveryGenerationRef.current) return;
         setProcessingStep("idle");
         setModalAbierto(true);
       }, 450);
@@ -1829,7 +2023,7 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
           queryKey: ["almacen-editor-workspace-v2", String(id)],
         }),
         queryClient.invalidateQueries({
-          queryKey: ["almacen-documento-versiones-contador", documentoId],
+          queryKey: ["almacen-documento-versiones-contador", String(documentoId)],
         }),
       ]);
     },
@@ -1854,12 +2048,15 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
         queryKey: ["almacen-editor-workspace-v2", String(id)],
       });
       queryClient.invalidateQueries({
-        queryKey: ["almacen-documento-versiones-contador", documentoId],
+        queryKey: ["almacen-documento-versiones-contador", String(documentoId)],
       });
     },
   });
 
-  function iniciarSeleccionArchivo(option: DocumentoCargaOption) {
+  function iniciarSeleccionArchivo(option: DocumentoCargaOption, guiaId: number | null = null) {
+    guiaDestinoRef.current = guiaId;
+    nmAbiertoRef.current = null;
+    setRecuperacionAbierta(null);
     recoveryGenerationRef.current += 1;
     ocrRecoveryRef.current = null;
 
@@ -1987,11 +2184,34 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
   }
 
   async function guardarCambiosOcr(form: OcrValidationFormState) {
+    if (nmAbiertoRef.current) {
+      const abierto = comprobarModalNm();
+      if (abierto.sello) throw new Error('Confirmación sellada: recupere su resultado sin editar el contenido.');
+      const r = await guardarBorradorAlmacenNm(abierto.operacionId, abierto.revision, metadataModalNm(form));
+      abierto.revision = r.revision;
+      setMensajeValidacion('Borrador guardado.');
+      return;
+    }
     await persistirEdicionOcr(form, "Edición manual desde Almacén > Adjuntar");
     setMensajeValidacion(`Cambios OCR guardados para ${accionActual?.label ?? "documento"}.`);
   }
 
   async function confirmarOcrFinal(form: OcrValidationFormState) {
+    if (nmAbiertoRef.current) {
+      const abierto = comprobarModalNm();
+      abierto.sello ??= { revision: abierto.revision, confirmacionId: abierto.confirmacionId,
+        ocrResultadoId: abierto.ocrResultadoId, metadata: metadataModalNm(form) };
+      await confirmarCargaAlmacenNm(abierto.operacionId, abierto.sello);
+      nmAbiertoRef.current = null;
+      setModalAbierto(false);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['almacen-editor-workspace-v2', String(id)] }),
+        queryClient.invalidateQueries({ queryKey: ['expediente-documentos', String(id)] }),
+        queryClient.invalidateQueries({ queryKey: ['almacen-nm-pendientes', String(id)] }),
+      ]);
+      setMensajeValidacion('Documento confirmado en su recepción.');
+      return;
+    }
     const contextoV2 = requireContextoV2();
     const resultadoActual = resultadoModal as Record<string, unknown> | null;
     const ocrResultadoId = getOcrResultadoId(resultadoActual);
@@ -2091,7 +2311,7 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
       queryClient.invalidateQueries({ queryKey: ["expediente-documentos", String(id)] }),
       queryClient.invalidateQueries({ queryKey: ["almacen-editor-workspace-v2", String(id)] }),
       queryClient.invalidateQueries({
-        queryKey: ["almacen-documento-versiones-contador", documentoIdDestino],
+        queryKey: ["almacen-documento-versiones-contador", String(documentoIdDestino)],
       }),
     ]);
   }
@@ -2292,23 +2512,89 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
           expedienteId={id}
           grupoFacturaId={grupoFacturaId}
           modo="editar"
+          renderAccionesDocumento={(documentoId, tipo, grupoId) => {
+            if (
+              !contextoDocumentalListo ||
+              String(grupoFacturaId) !== grupoId ||
+              documentosQuery.isError ||
+              documentosQuery.isLoading
+            ) return null;
+
+            const esperado = tipo === "FACTURA"
+              ? facturaDocumentoId
+              : documentoBaseId;
+
+            if (esperado === null || String(esperado) !== documentoId) {
+              return null;
+            }
+
+            const candidatos = documentos.filter((doc) => {
+              if (getDocumentoId(doc) !== documentoId) return false;
+
+              const tipoDoc = getTipoDocumentalDoc(doc);
+
+              return tipo === "FACTURA"
+                ? tipoDoc === "FACTURA"
+                : ["OC", "OS", "ORDEN_COMPRA", "ORDEN_SERVICIO",
+                   "ORDEN_DE_COMPRA", "ORDEN_DE_SERVICIO"].includes(tipoDoc);
+            });
+
+            if (candidatos.length !== 1) return null;
+
+            const doc = candidatos[0];
+            const facturaOption = DOCUMENTO_ALMACEN_ADJUNTO_OPTIONS.find(
+              (item) =>
+                normalizeTipoDocumentalParaBackend(item.tipoEsperado) === "FACTURA",
+            );
+
+            return (
+              <DocumentoResumen
+                doc={doc}
+                option={tipo === "FACTURA" ? facturaOption : undefined}
+                soloAcciones
+                onVer={(d) => abrirAdjuntoModal(d, "ver")}
+                onAgregarVersion={
+                  tipo === "FACTURA" && facturaOption && contextoV2Listo
+                    ? (d) => iniciarSeleccionVersion(d, facturaOption)
+                    : undefined
+                }
+                onVersiones={
+                  tipo === "FACTURA" && facturaOption
+                    ? (d) => abrirHistorialVersiones(d, facturaOption)
+                    : undefined
+                }
+                loadingArchivoId={previewLoadingId}
+              />
+            );
+          }}
         />
 
         {grupoFacturaId !== null ? (
         <Card id="adjuntar-guia-ni" className="scroll-mt-6">
           <CardHeader className="pb-2">
-            <CardTitle>Adjuntar Guía / Nota de ingreso</CardTitle>
-            <p className="text-sm text-muted-foreground">
-              La nueva carga quedará vinculada al grupo documental que seleccionaste para esta recepción.
-            </p>
+            <CardTitle className="text-center text-sm font-semibold">
+              DOCUMENTOS DE ALMACÉN
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
+            <div className="flex flex-wrap items-center justify-center gap-2 py-2">
+              <Button type="button" size="sm" disabled={!contextoV2Listo || modalAbierto || cargaRealMutation.isPending}
+                onClick={() => { const option = DOCUMENTO_ALMACEN_ADJUNTO_OPTIONS.find(x => normalizeTipoDocumentalParaBackend(x.tipoEsperado) === 'GUIA_REMISION'); if (option) { iniciarSeleccionArchivo(option); } }}>
+                <FilePlus2 className="h-4 w-4" />
+                Adjuntar Guía
+              </Button>
+              <Button type="button" variant="outline" size="sm" disabled={!contextoV2Listo || modalGuiaAbierto || modalAbierto}
+                onClick={() => void consultarGuiasVinculables()}>
+                Vincular Guía
+              </Button>
+            </div>
+
             {(['PENDIENTE_OCR','IDENTIFICADO'] as const).map(clasificacion => (
-              <div key={clasificacion} className="mb-4 rounded-xl border p-4">
-                <h3 className="font-semibold">{clasificacion === 'PENDIENTE_OCR' ? 'PENDIENTES DE OCR' : 'DOCUMENTOS IDENTIFICADOS'}</h3>
-                <div className="mt-3 grid gap-3 md:grid-cols-3">
+              <div key={clasificacion} className="rounded-lg border px-3 py-2">
+                <h3 className="text-xs font-semibold">{clasificacion === 'PENDIENTE_OCR' ? 'PENDIENTES DE OCR' : 'DOCUMENTOS IDENTIFICADOS'}</h3>
+                <div className="grid gap-2 md:grid-cols-3">
                   {pendientesRecuperacion.filter(p => p.clasificacion === clasificacion).map(fila => (
-                    <div key={`${fila.documentoId}:${fila.archivoId}`} className="rounded-lg border p-3">
+                    <div key={`${fila.documentoId}:${fila.archivoId}`} className="mt-2 rounded-lg border p-2 text-xs">
                       <p className="break-words font-medium">{fila.filename}</p>
                       <p className="text-xs text-muted-foreground">{fila.tipoDocumental === 'FACTURA' ? 'Factura' : fila.tipoDocumental === 'GUIA_REMISION' ? 'Guía' : 'Nota de ingreso'} · {fila.estadoOcr ?? 'Sin OCR'}</p>
                       <div className="mt-2 flex gap-2">
@@ -2325,70 +2611,118 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
             ))}
             {recuperacionQuery.isError ? <p className="text-sm text-red-600">No se pudieron consultar los pendientes.</p> : null}
 
-            <div className="grid gap-3 md:grid-cols-3">
-              {DOCUMENTO_ALMACEN_ADJUNTO_OPTIONS.map((item) => {
-              const documentosItem = documentosPorRelacionVisibles.get(item.tipoRelacionSugerida);
-              return (
-                <div key={item.tipoRelacionSugerida} className="rounded-xl border p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="font-medium">
-                      {normalizeTipoDocumentalParaBackend(item.tipoEsperado) === "FACTURA"
-                        ? "Factura"
-                        : item.label}
+            <div className="space-y-2">
+              <Button type="button" variant="outline" size="sm" disabled={!contextoV2Listo || modalAbierto || pendientesNmQuery.isFetching}
+                onClick={() => void refrescarRecuperacionAlmacen(Number(id))}>Actualizar pendientes de recepción</Button>
+              {pendientesNmQuery.isError && <p>No se pudieron consultar los pendientes N:M.</p>}
+              {pendientesNmQuery.data?.map(fila => <div key={fila.operacionId}>
+                {fila.filename} · {fila.tipoDocumental} · Carga {fila.operacionId}
+                <Button type="button" size="sm" disabled={modalAbierto || cargaRealMutation.isPending}
+                  onClick={() => void recuperarPendienteNm(fila)}>Recuperar</Button>
+              </div>)}
+
+            </div>
+
+            <div className="space-y-4">
+              {DOCUMENTO_ALMACEN_ADJUNTO_OPTIONS.filter(
+                (item) =>
+                  normalizeTipoDocumentalParaBackend(item.tipoEsperado) !== "FACTURA",
+              ).map((item) => {
+                const tipo = normalizeTipoDocumentalParaBackend(item.tipoEsperado);
+                const documentosRelacion =
+                  documentosPorRelacionVisibles.get(item.tipoRelacionSugerida) ?? [];
+
+                const documentosItem =
+                  tipo === "NOTA_INGRESO"
+                    ? documentosRelacion.filter(
+                        doc => !notasIngresoVinculadas.has(
+                          getDocumentoId(doc) ?? "",
+                        ),
+                      )
+                    : documentosRelacion;
+
+                if (
+                  tipo === "NOTA_INGRESO" &&
+                  documentosItem.length === 0
+                ) {
+                  return null;
+                }
+
+                if (tipo === "GUIA_REMISION" || tipo === "GUIA") {
+                  return (
+                    <div key={item.tipoRelacionSugerida} className="space-y-3">
+                      {ordenarDocumentosPorFecha(documentosItem).map((doc) => (
+                        <div
+                          key={getDocumentoId(doc)}
+                          className="rounded-xl border p-3"
+                        >
+                          <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground">
+                            CONTEXTO DOCUMENTAL
+                          </h3>
+
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <div className={relacionesGuiaNiVisibles.get(getDocumentoId(doc) ?? '')?.estado === 'NO_ACREDITADA'
+                              ? 'min-w-0 flex flex-col [&>div:last-child]:flex-1' : 'min-w-0'}>
+                              <div className="text-xs font-medium text-muted-foreground">
+                                GUÍA DE REMISIÓN
+                              </div>
+                              <DocumentoResumen
+                                doc={doc}
+                                option={item}
+                                onVer={(d) => abrirAdjuntoModal(d, "ver")}
+                                onEditar={(d) => abrirAdjuntoModal(d, "editar")}
+                                onAgregarVersion={
+                                  contextoV2Listo
+                                    ? (d) => iniciarSeleccionVersion(d, item)
+                                    : undefined
+                                }
+                                onVersiones={(d) => abrirHistorialVersiones(d, item)}
+                                puedeModificar
+                                loadingArchivoId={previewLoadingId}
+                              />
+                            </div>
+
+                            <div className={relacionesGuiaNiVisibles.get(getDocumentoId(doc) ?? '')?.estado === 'NO_ACREDITADA'
+                              ? 'min-w-0 flex flex-col' : 'min-w-0'}>
+                              <div className="text-xs font-medium text-muted-foreground">
+                                NOTA DE INGRESO
+                              </div>
+                              {renderNotaIngresoDeGuia(doc)}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+
+                      {!documentosItem.length ? (
+                        <div className="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+                          Aún no se ha adjuntado ninguna Guía.
+                        </div>
+                      ) : null}
                     </div>
-                    <span className="rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground">
-                      {item.tipoEsperado}
-                    </span>
+                  );
+                }
+
+                return (
+                  <div key={item.tipoRelacionSugerida} className="rounded-xl border p-4">
+                    <div className="font-medium">{item.label}</div>
+                    <DocumentosExistentes
+                      documentos={documentosItem}
+                      option={item}
+                      onVer={(doc) => abrirAdjuntoModal(doc, "ver")}
+                      onEditar={(doc) => abrirAdjuntoModal(doc, "editar")}
+                      onAgregarVersion={(doc) => iniciarSeleccionVersion(doc, item)}
+                      onVersiones={(doc) => abrirHistorialVersiones(doc, item)}
+                      onQuitar={(doc) => {
+                        const resumen = getAlmacenResumen(doc);
+                        setMensajeValidacion(
+                          `Quitar legacy pendiente de backend: se retirará ${resumen.label} ${resumen.numero} del expediente, conservando el archivo y auditoría.`,
+                        );
+                      }}
+                      puedeModificar
+                      loadingArchivoId={previewLoadingId}
+                    />
                   </div>
-
-                  <DocumentosExistentes
-                    documentos={documentosItem}
-                    option={item}
-                    onVer={(doc) => abrirAdjuntoModal(doc, "ver")}
-                    onEditar={(doc) => abrirAdjuntoModal(doc, "editar")}
-                    onAgregarVersion={(doc) => iniciarSeleccionVersion(doc, item)}
-                    onVersiones={(doc) => abrirHistorialVersiones(doc, item)}
-                    onQuitar={(doc) => {
-                      const resumen = getAlmacenResumen(doc);
-                      setMensajeValidacion(
-                        `Quitar legacy pendiente de backend: se retirará ${resumen.label} ${resumen.numero} del expediente, conservando el archivo y auditoría.`,
-                      );
-                    }}
-                    puedeModificar
-                    loadingArchivoId={previewLoadingId}
-                  />
-
-                  {(documentosItem?.length ?? 0) === 0 &&
-                  normalizeTipoDocumentalParaBackend(item.tipoEsperado) === "GUIA_REMISION" ? (
-                    <Button
-                      className="mt-3 w-full"
-                      size="sm"
-                      disabled={procesando || !contextoV2Listo}
-                      onClick={() => iniciarSeleccionArchivo(item)}
-                    >
-                      <FilePlus2 className="h-4 w-4" />
-                      {procesando &&
-                      accionActual?.tipoRelacionSugerida === item.tipoRelacionSugerida
-                        ? "Subiendo/procesando..."
-                        : "Adjuntar Guía"}
-                    </Button>
-                  ) : (documentosItem?.length ?? 0) === 0 &&
-                    normalizeTipoDocumentalParaBackend(item.tipoEsperado) === "NOTA_INGRESO" ? (
-                    <Button
-                      className="mt-3 w-full"
-                      size="sm"
-                      disabled={procesando || !contextoV2Listo}
-                      onClick={() => iniciarSeleccionArchivo(item)}
-                    >
-                      <FilePlus2 className="h-4 w-4" />
-                      {procesando &&
-                      accionActual?.tipoRelacionSugerida === item.tipoRelacionSugerida
-                        ? "Subiendo/procesando..."
-                        : "Adjuntar Nota de ingreso"}
-                    </Button>
-                  ) : null}
-                </div>
-              );
+                );
               })}
             </div>
           </CardContent>
@@ -2546,10 +2880,57 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
         }}
       />
 
+      {modalGuiaAbierto && documentoBaseId && grupoFacturaId && <VincularGuiaModal
+        expedienteId={Number(id)} documentoBaseId={documentoBaseId} grupoFacturaId={grupoFacturaId}
+        destino={(() => {
+          const principal = documentos.filter(doc =>
+            getDocumentoId(doc) === String(documentoBaseId) &&
+            ["OC", "OS", "ORDEN_COMPRA", "ORDEN_SERVICIO",
+             "ORDEN_DE_COMPRA", "ORDEN_DE_SERVICIO"].includes(getTipoDocumentalDoc(doc))
+          );
+          const facturas = facturaDocumentoId === null ? [] : documentos.filter(doc =>
+            getDocumentoId(doc) === String(facturaDocumentoId) &&
+            getTipoDocumentalDoc(doc) === "FACTURA"
+          );
+          const oc = principal.length === 1 ? principal[0] : null;
+          const factura = facturas.length === 1 ? facturas[0] : null;
+          const tipo = oc ? getTipoDocumentalDoc(oc) : "";
+          const prefijo = ["OS", "ORDEN_SERVICIO", "ORDEN_DE_SERVICIO"].includes(tipo) ? "OS" : "OC";
+          const ocDatos = oc ? getAlmacenResumen(oc) : null;
+          const facturaDatos = factura ? getAlmacenResumen(factura) : null;
+          const emision = factura
+            ? msiiEditorText(factura.fecha_emision ?? factura.fechaEmision)
+            : "";
+          const fecha = /^(\d{4})-(0[1-9]|1[0-2])-\d{2}(?:$|T| )/.exec(emision);
+          const proveedorDoc = factura ?? (facturaDocumentoId === null ? oc : null);
+          const proveedorDatos = proveedorDoc ? getAlmacenResumen(proveedorDoc) : null;
+
+          return {
+            orden: ocDatos ? `${prefijo} ${ocDatos.numero}` : "OC/OS no informada",
+            factura: facturaDocumentoId === null
+              ? nmFase === "SIN_FACTURA" ? "Sin Factura" : "Recepción reservada"
+              : facturaDatos?.numero ?? "Factura no informada",
+            periodo: facturaDocumentoId === null
+              ? "No aplica"
+              : fecha ? `${fecha[2]}-${fecha[1]}` : "No informado",
+            empresa,
+            proveedor: proveedorDatos?.proveedor || "Proveedor no informado",
+            ruc: proveedorDoc ? getAlmacenEditForm(proveedorDoc).rucProveedor : "",
+          };
+        })()}
+        consultaDocumentoId={consultaGuiaId} onClose={()=>setModalGuiaAbierto(false)}
+        onLinked={async()=>{await Promise.all([
+          queryClient.invalidateQueries({queryKey:['almacen-editor-workspace-v2',String(id)]}),
+          queryClient.invalidateQueries({queryKey:['expediente-documentos',String(id)]}),
+          queryClient.invalidateQueries({queryKey:['almacen-nm-pendientes',String(id)]}),
+        ]);}} onRecover={(operacionId,grupoId)=>{
+          setModalGuiaAbierto(false);router.push(`/almacen/${id}/editar?grupoFacturaId=${grupoId}&operacionId=${operacionId}`);
+        }}/>}
+
       <OcrValidationModal
         open={modalAbierto && (!recuperacionAbierta || contextoRecuperacionVigente(recuperacionAbierta.contexto))}
         readOnly={recuperacionAbierta?.soloVer ?? false}
-        modo={recuperacionAbierta && !recuperacionAbierta.fila.ocrResultadoId ? 'pendiente_manual_almacen' : 'ocr'}
+        modo={(nmAbiertoRef.current && !nmAbiertoRef.current.ocrResultadoId) || (recuperacionAbierta && !recuperacionAbierta.fila.ocrResultadoId) ? 'pendiente_manual_almacen' : 'ocr'}
         resultado={resultadoModal}
         fallbackArchivoId={archivoIdModal}
         expedienteContexto={{
@@ -2561,13 +2942,14 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
         }}
         onClose={() => {
           setModalAbierto(false);
+          nmAbiertoRef.current = null;
           setRecuperacionAbierta(null);
           setVersionDocumentoDestinoId(null);
           setVersionDocumentoDestinoDoc(null);
         }}
         onSave={recuperacionAbierta ? (recuperacionAbierta.fila.ocrResultadoId ? form => guardarRecuperacionAlmacen(form) : undefined) : versionDocumentoDestinoId ? undefined : guardarCambiosOcr}
         onConfirm={recuperacionAbierta ? form => guardarRecuperacionAlmacen(form, true) : versionDocumentoDestinoId ? undefined : confirmarOcrFinal}
-        onReject={recuperacionAbierta ? (recuperacionAbierta.fila.ocrResultadoId ? async form => {
+        onReject={nmAbiertoRef.current ? undefined : recuperacionAbierta ? (recuperacionAbierta.fila.ocrResultadoId ? async form => {
           const abierto = recuperacionAbierta;
           if (abierto.soloVer || !contextoRecuperacionVigente(abierto.contexto)) throw new Error('El contexto cambió');
           await rechazarOcrFinal(form);
@@ -2575,7 +2957,7 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
           await refrescarRecuperacionAlmacen(abierto.contexto.expedienteId);
         } : undefined) : versionDocumentoDestinoId ? undefined : rechazarOcrFinal}
         onAgregarComoVersion={
-          recuperacionAbierta || versionDocumentoDestinoId ? undefined : agregarDuplicadoComoVersion
+          nmAbiertoRef.current || recuperacionAbierta || versionDocumentoDestinoId ? undefined : agregarDuplicadoComoVersion
         }
         modoVersionDocumentoExistente={
           versionDocumentoDestinoId &&

@@ -70,6 +70,16 @@ export async function getRevisionContable(params: RevisionContableParams, option
 
     return normalizeRevisionContable(unwrap<RevisionContableResponse>(data), params);
   } catch (error) {
+    // Los filtros operativos requieren el contrato nuevo.
+    // Nunca degradar silenciosamente a la consulta legacy.
+    if (
+      params.criterioPeriodo !== undefined ||
+      params.tipoPrincipal !== undefined ||
+      params.nmFase !== undefined
+    ) {
+      throw error;
+    }
+
     if (options.signal?.aborted) throw error;
     const status = (error as AxiosError)?.response?.status;
 

@@ -8,7 +8,7 @@ for(const d of diagnostics)console.error(ts.flattenDiagnosticMessageText(d.messa
 if(diagnostics.length)process.exit(1);
 const sandbox=fs.mkdtempSync(path.join(os.tmpdir(),'bbti-archive-offline-')),output=path.join(sandbox,'archivado');fs.mkdirSync(output);fs.symlinkSync(path.join(deps,'apps/ms-documentos/node_modules'),path.join(sandbox,'node_modules'),'dir');
 for(const name of files){const r=ts.transpileModule(fs.readFileSync(path.join(dir,name),'utf8'),{fileName:name,compilerOptions:{...options,noEmit:false}});fs.writeFileSync(path.join(output,name.replace(/\.ts$/,'.js')),r.outputText)}
-for(const name of ['periodo-documental-r2.fecha.ts','periodo-documental-r2.resolver.ts']){const r=ts.transpileModule(fs.readFileSync(path.join(dir,'..',name),'utf8'),{fileName:name,compilerOptions:{...options,noEmit:false}});fs.writeFileSync(path.join(sandbox,name.replace(/\.ts$/,'.js')),r.outputText)}
+for(const name of ['periodo-documental-r2.fecha.ts','periodo-documental-r2.resolver.ts','identidad-documental.ts']){const r=ts.transpileModule(fs.readFileSync(path.join(dir,'..',name),'utf8'),{fileName:name,compilerOptions:{...options,noEmit:false}});fs.writeFileSync(path.join(sandbox,name.replace(/\.ts$/,'.js')),r.outputText)}
 const available=['archivado-core.test.cjs','archivado-move.test.cjs','archivado-adapters.test.cjs','archivado-domain.test.cjs','archivado-staging.test.cjs','archivado-preview.test.cjs','archivado-exclusion.test.cjs'];
 const selected=process.env.BBTI_ARCHIVE_SUITE_FILTER?process.env.BBTI_ARCHIVE_SUITE_FILTER.split(','):available;
 if(!selected.length||selected.some(n=>!available.includes(n)))throw Error('Invalid focal suite selection');

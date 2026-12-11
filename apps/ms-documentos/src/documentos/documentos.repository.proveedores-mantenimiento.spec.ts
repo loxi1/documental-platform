@@ -6,13 +6,10 @@ import { sql } from '@documental/database';
 import { DocumentosRepository } from './documentos.repository';
 
 describe('DocumentosRepository / mantenimiento proveedores', () => {
-  const sqlMock = sql as jest.Mock;
+  const sqlMock = sql as unknown as jest.Mock;
 
   const makeRepository = () => {
-    const repo = new DocumentosRepository(
-      {} as any,
-      {} as any,
-    );
+    const repo = new DocumentosRepository();
 
     return repo;
   };

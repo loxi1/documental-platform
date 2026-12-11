@@ -199,7 +199,7 @@ describe('DocumentosUploadService - múltiples principales por relación', () =>
       );
 
       expect(subirAR2Spy).toHaveBeenCalledTimes(1);
-      expect(subirAR2Spy.mock.calls[0][0].storageKey).toMatch(/^documentos\/2026\/07\/BBTI\//);
+      expect(subirAR2Spy.mock.calls[0][0]).toMatchObject({storageKey:expect.stringMatching(/^documentos\/2026\/07\/BBTI\//)});
 
       const sqlEjecutado = sqlMock.mock.calls.map(sqlTexto).join('\n');
 

@@ -40,7 +40,7 @@ describe('DocumentosService - delegación de confirmación OCR', () => {
       orquestarConfirmacionV2,
       documentoEventos,
       nats,
-      confirmacionDocumental,
+      confirmacionDocumental, {} as any,
     );
 
     const input = {

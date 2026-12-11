@@ -22,7 +22,8 @@ describe('GrupoFacturaDocumentoRepository', () => {
       estado: 'activo',
       metadata: {},
     };
-    sqlMock.mockResolvedValueOnce([row]);
+    const tx = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([row]);
+    (sql as any).begin = jest.fn((callback: any) => callback(tx));
 
     const repository = new GrupoFacturaDocumentoRepository();
     const result = await repository.crear({
@@ -31,7 +32,9 @@ describe('GrupoFacturaDocumentoRepository', () => {
       tipoRelacion: 'adjunto_guia',
     });
 
-    expect(sqlMock).toHaveBeenCalledTimes(1);
+    expect((sql as any).begin).toHaveBeenCalledTimes(1);
+    expect(tx).toHaveBeenCalledTimes(2);
+    expect(tx.mock.calls[0][0].join('')).toContain("nm_fase='SIN_FACTURA'");
     expect(result).toBe(row);
   });
 

@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Headers, Patch, Post, Query } from '@nestjs/common';
+import { OrquestarConfirmacionDocumentalV2UseCase } from './use-cases/orquestar-confirmacion-documental-v2.usecase';
+import { Body, Controller, Get, Param, ParseIntPipe, Optional, HttpException, BadRequestException, ConflictException, ForbiddenException, ServiceUnavailableException, Headers, Patch, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiTags } from '@nestjs/swagger';
 
 import { ContenedorOperativoService } from './contenedor-operativo.service';
@@ -49,8 +50,64 @@ export class DocumentalV2Controller {
     private readonly consultarTrazabilidadV2UseCase: ConsultarTrazabilidadV2UseCase,
     private readonly documentoExistenteReadonlyRepository: DocumentoExistenteReadonlyRepository,
     private readonly evaluarCorrespondenciaPagoFacturaUseCase: EvaluarCorrespondenciaPagoFacturaUseCase,
+    @Optional() private readonly confirmacionNm?:OrquestarConfirmacionDocumentalV2UseCase,
   ) {}
 
+
+  private resultadoNm(work:Promise<unknown>){return work.catch((error:any)=>{
+    if(error instanceof HttpException)throw error;
+    const code=String(error?.code??''),message=String(error?.message??'');
+    if(message==='NM_ACTOR_CONTEXTO_NO_AUTORIZADO')throw new ForbiddenException({code:message,message:'Contexto documental no autorizado'});
+    if(code==='OCR_VALIDACION_INVALIDA')throw new BadRequestException({code,message,details:error.details??null});
+    if(['23514','23505','55P03','40001','40P01'].includes(code)||message==='P3_MUTEX_BUSY'||message.startsWith('NM_'))
+      throw new ConflictException({code:message.match(/^NM_[A-Z_]+$/)?.[0]??'NM_CONFLICTO_RECUPERABLE',message:'La operación requiere recuperar o actualizar su estado'});
+    throw new ServiceUnavailableException({code:'NM_OPERACION_NO_DISPONIBLE',message:'No se pudo completar la operación documental'});
+  });}
+  private actorNm(headers:Record<string,string>){return {actorId:Number(headers['x-user-id']),workspaceId:Number(headers['x-workspace-id']),requestId:String(headers['x-request-id']??'')};}
+  @Get('almacen/principales')
+  listarPrincipalesAlmacenNm(@Query() query:Record<string,unknown>,@Headers() headers:Record<string,string>) {
+    return this.resultadoNm(this.confirmacionNm!.listarPrincipalesAlmacenNm(query,{
+      ...this.actorNm(headers),empresaCodigo:String(headers['x-empresa-codigo']??''),clienteDestinoId:Number(headers['x-cliente-destino-id']),
+    }));
+  }
+  @Get('almacen/cargas')
+  listarPendientesAlmacenNm(
+    @Query() query: Record<string, unknown>,
+    @Headers() headers: Record<string,string>,
+  ) {
+    return this.resultadoNm(
+      this.confirmacionNm!.listarPendientesAlmacenNm(query,{
+        ...this.actorNm(headers),
+        empresaCodigo: String(headers['x-empresa-codigo'] ?? ''),
+        clienteDestinoId: Number(headers['x-cliente-destino-id']),
+      }),
+    );
+  }
+
+  @Get('almacen/cargas/:id')
+  recuperarCargaNm(@Param('id',ParseIntPipe) id:number,@Headers() headers:Record<string,string>){
+    return this.resultadoNm(this.confirmacionNm!.recuperarCargaNm(id,this.actorNm(headers)));
+  }
+  @Patch('almacen/cargas/:id/borrador')
+  guardarBorradorNm(@Param('id',ParseIntPipe) id:number,@Body() body:{revision:number;borrador:Record<string,unknown>},@Headers() headers:Record<string,string>){
+    return this.resultadoNm(this.confirmacionNm!.guardarBorradorNm(id,body.revision,body.borrador,this.actorNm(headers)));
+  }
+  @Post('almacen/cargas/:id/confirmar')
+  confirmarCargaNm(@Param('id',ParseIntPipe) id:number,@Body() body:{revision:number;confirmacionId:string;ocrResultadoId?:number|null;metadata:Record<string,any>},@Headers() headers:Record<string,string>){
+    return this.resultadoNm(this.confirmacionNm!.confirmarCargaNm(id,body,this.actorNm(headers)));
+  }
+
+  @Post('grupos-factura/abrir-recepcion')
+  abrirRecepcion(
+    @Body() body: { principalId: number; aperturaClave: string; fingerprint: string },
+    @Headers() headers: Record<string, string>,
+  ) {
+    return this.gruposFactura.abrirRecepcion(body, {
+      id: Number(headers['x-user-id']), workspaceId: Number(headers['x-workspace-id']),
+      empresaCodigo: String(headers['x-empresa-codigo'] ?? '').trim().toUpperCase(),
+      clienteDestinoId: headers['x-cliente-destino-id'] ? Number(headers['x-cliente-destino-id']) : null,
+    });
+  }
 
   @ApiOperation({
     summary: 'Evaluar correspondencia documental entre factura y sustento de pago',
@@ -450,9 +507,11 @@ export class DocumentalV2Controller {
     @Headers('x-cliente-destino-id') clienteDestinoId?: string,
     @Headers('x-request-id') requestId?: string,
     @Headers('x-correlation-id') correlationId?: string,
+    @Query('grupoFundadorId') grupoFundadorId?:string,
   ) {
     return this.asociarGrupoFacturaV2UseCase.listarFacturasCandidatas({
       documentoOperativoPrincipalId: Number(documentoOperativoPrincipalId),
+      ...(grupoFundadorId!=null?{grupoFundadorId:Number(grupoFundadorId)}:{}),
       texto,
       pagina: pagina ? Number(pagina) : undefined,
       limite: limite ? Number(limite) : undefined,
@@ -484,6 +543,7 @@ export class DocumentalV2Controller {
     return this.asociarGrupoFacturaV2UseCase.execute({
       documentoOperativoPrincipalId: Number(dto.documentoOperativoPrincipalId),
       facturaDocumentoId: Number(dto.facturaDocumentoId),
+      ...(dto.recepcion?{recepcion:dto.recepcion}:{}),
       usuario: {
         id: userId ? Number(userId) : null,
         email: userEmail ?? null,
@@ -546,7 +606,9 @@ export class DocumentalV2Controller {
     @Headers('x-finanzas-correspondencia-autorizar-excepcion')
     permisoAutorizarExcepcion?: string,
   ) {
-    return this.asociarDocumentoGrupoFacturaV2UseCase.execute({
+    const casoUso=this.asociarDocumentoGrupoFacturaV2UseCase;
+    const vincular=dto.tipoRelacion==='adjunto_guia' ? casoUso.vincularGuiaExistente.bind(casoUso) : casoUso.execute.bind(casoUso);
+    return vincular({
       grupoFacturaId: Number(dto.grupoFacturaId),
       documentoId: Number(dto.documentoId),
       tipoRelacion: dto.tipoRelacion,

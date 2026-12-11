@@ -12,9 +12,28 @@ import type {
 
 @Injectable()
 export class GrupoFacturaRepository {
+  /** Durable opening: context is resolved inside the same runtime transaction. */
+  async abrirRecepcion(input: { principalId: number; aperturaClave: string; fingerprint: string }, actor: OrdenPagoActor): Promise<GrupoFacturaRow> {
+    return sql.begin(async tx => {
+      const [row] = await tx`
+        SELECT bbti_nm.nm_actor_contexto(${actor.id}::integer,${actor.workspaceId}::integer,${input.principalId}::bigint) AS contexto
+      `;
+      const contexto = row?.contexto;
+      if (!contexto || contexto.empresa !== actor.empresaCodigo || Number(contexto.clienteId) !== actor.clienteDestinoId) {
+        throw new Error('NM_ACTOR_CONTEXTO_NO_AUTORIZADO');
+      }
+      const [opened] = await tx`SELECT bbti_nm.nm_abrir_grupo(${input.principalId}::bigint,
+        ${input.aperturaClave}::uuid,${input.fingerprint}::text,${JSON.stringify(contexto)}::jsonb,${actor.id}::bigint) AS id`;
+      const group = await this.buscarPorId(Number(opened.id), tx);
+      if (!group) throw new Error('NM_APERTURA_SIN_RESULTADO');
+      return group;
+    });
+  }
+
   async buscarObligacionScoped(id: number, actor: OrdenPagoActor, executor: SqlExecutor): Promise<ObligacionGrupoRow | null> {
     const rows = await executor`
       SELECT g.origen_obligacion AS "origenObligacion", g.factura_documento_id AS "facturaDocumentoId",
+        g.nm_fase AS "nmFase",
         p.id AS "principalId", p.tipo_principal AS "tipoPrincipal", p.documento_id AS "documentoPrincipalId",
         c.id AS "contenedorId", c.expediente_v1_id AS "expedienteId"
       FROM documentos.grupos_factura g
@@ -92,6 +111,7 @@ export class GrupoFacturaRepository {
         id,
         documento_operativo_principal_id AS "documentoOperativoPrincipalId",
         factura_documento_id AS "facturaDocumentoId",
+        nm_fase AS "nmFase",
         estado,
         metadata,
         creado_por AS "creadoPor",
@@ -112,6 +132,7 @@ export class GrupoFacturaRepository {
         id,
         documento_operativo_principal_id AS "documentoOperativoPrincipalId",
         factura_documento_id AS "facturaDocumentoId",
+        nm_fase AS "nmFase",
         origen_obligacion AS "origenObligacion",
         estado,
         metadata,
@@ -136,6 +157,7 @@ export class GrupoFacturaRepository {
         id,
         documento_operativo_principal_id AS "documentoOperativoPrincipalId",
         factura_documento_id AS "facturaDocumentoId",
+        nm_fase AS "nmFase",
         estado,
         metadata,
         creado_por AS "creadoPor",
@@ -162,6 +184,7 @@ export class GrupoFacturaRepository {
         id,
         documento_operativo_principal_id AS "documentoOperativoPrincipalId",
         factura_documento_id AS "facturaDocumentoId",
+        nm_fase AS "nmFase",
         estado,
         metadata,
         creado_por AS "creadoPor",
@@ -202,6 +225,7 @@ export class GrupoFacturaRepository {
         id,
         documento_operativo_principal_id AS "documentoOperativoPrincipalId",
         factura_documento_id AS "facturaDocumentoId",
+        nm_fase AS "nmFase",
         origen_obligacion AS "origenObligacion",
         estado,
         metadata,
@@ -233,6 +257,7 @@ export class GrupoFacturaRepository {
         id,
         documento_operativo_principal_id AS "documentoOperativoPrincipalId",
         factura_documento_id AS "facturaDocumentoId",
+        nm_fase AS "nmFase",
         estado,
         metadata,
         creado_por AS "creadoPor",
@@ -262,6 +287,7 @@ export class GrupoFacturaRepository {
         id,
         documento_operativo_principal_id AS "documentoOperativoPrincipalId",
         factura_documento_id AS "facturaDocumentoId",
+        nm_fase AS "nmFase",
         estado,
         metadata,
         creado_por AS "creadoPor",

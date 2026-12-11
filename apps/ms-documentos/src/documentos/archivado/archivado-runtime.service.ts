@@ -1,7 +1,7 @@
 import { idArchivadoDevAdmitido } from './archivado-seguridad';
 import { mimeArchivadoDesdeContenido, extensionArchivadoDesdeMime } from './archivado-nomenclatura';
 import { configuracionNas, origenPublicoArchivado } from './archivado-configuracion';
-import { ArchivadoPostcommit } from './archivado-postcommit';
+import { ArchivadoPostcommit, type ActorArchivadoPostcommit } from './archivado-postcommit';
 import { ArchivadoDocumentalService } from './archivado-documental.service';
 import { conExclusionFisica } from './archivado-exclusion';
 import { Injectable, Inject, ServiceUnavailableException, UnauthorizedException, ForbiddenException, Optional } from '@nestjs/common';
@@ -26,13 +26,13 @@ export const RECUPERACION_DEV_554_555:ReadonlyArray<ReservaPendienteExacta>=Obje
   Object.freeze({reservaId:3,archivoId:554,documentoId:549,empresa:'BBTEC',clienteId:1,expedienteId:6}),
   Object.freeze({reservaId:4,archivoId:555,documentoId:550,empresa:'BBTEC',clienteId:1,expedienteId:6}),
 ]);
-type Scope={empresa:string;clienteId:number;expedienteId:number|null};
+type Scope={empresa:string;clienteId:number;expedienteId:number|null;actorId?:number;workspaceId?:number};
 @Injectable()
 export class ArchivadoRuntimeService {
   constructor(private readonly config:ConfigService,private readonly storage:R2CargaSeguraStorage,
     @Inject(NATS_CLIENT) private readonly nats:ClientProxy, @Optional() private readonly documental?:ArchivadoDocumentalService,
     @Optional() private readonly postcommit?:ArchivadoPostcommit) {}
-  onModuleInit(){ this.postcommit?.conectar((ids,archivos)=>this.procesarDocumentosConfirmados(ids,archivos)); }
+  onModuleInit(){ this.postcommit?.conectar((ids,archivos,actores)=>this.procesarDocumentosConfirmados(ids,archivos,actores)); }
   /** CSV identity is its import row; no fictional accounting associations. */
   async archivarImportacionCsv(input:{origen:'EXPEDIENTES_IMPORTACION';importacionId:string;
     solicitudId:string;empresaCodigo:string;cuenta:string;bucket:string;storageKey:string;
@@ -234,7 +234,7 @@ export class ArchivadoRuntimeService {
     }
     return results;
   }
-  async procesarDocumentosConfirmados(ids:number[],archivoIds:number[]=[]):Promise<void>{
+  async procesarDocumentosConfirmados(ids:number[],archivoIds:number[]=[],actores:ActorArchivadoPostcommit[]=[]):Promise<void>{
     if(!this.automaticoHabilitado())return;
     const documentos=[...new Set(ids)].filter(v=>Number.isSafeInteger(v)&&v>0);
     const archivos=[...new Set(archivoIds)].filter(v=>Number.isSafeInteger(v)&&v>0);
@@ -253,7 +253,50 @@ export class ArchivadoRuntimeService {
         {id:Number(row.id),archivoId:Number(row.archivo_id),documentoId:Number(row.documento_id),version:Number(row.version),autorizado:true});}
       catch{/* persistent reservation records failure; the domain commit is never rolled back */}
     }
+    await this.planificarDistribucionesConfirmadas(documentos,actores);
   }
+  private async planificarDistribucionesConfirmadas(documentos:number[],actores:ActorArchivadoPostcommit[]){
+    const seen=new Set<string>();
+    for(const actor of actores){
+      if(!documentos.includes(actor.documentoId)||!Number.isSafeInteger(actor.actorId)||actor.actorId<=0)continue;
+      const groups=await sql.unsafe(`SELECT g.id,co.empresa_codigo,co.cliente_destino_id,co.expediente_v1_id,min(w.id)::integer AS workspace
+        FROM documentos.grupos_factura g JOIN documentos.documentos_operativos_principales p ON p.id=g.documento_operativo_principal_id
+        JOIN documentos.contenedores_operativos co ON co.id=p.contenedor_operativo_id
+        JOIN auth.usuario_workspaces w ON w.usuario_id=$2::integer AND w.empresa_codigo=co.empresa_codigo
+          AND w.cliente_destino_id=co.cliente_destino_id AND w.estado='activo'
+        JOIN core.sistemas sistema ON sistema.id=w.sistema_id AND sistema.codigo='DOCUMENTAL' AND sistema.estado='activo'
+        WHERE g.estado<>'anulado' AND p.estado='activo' AND p.es_principal_activo AND p.tipo_principal IN ('OC','OS') AND co.estado='activo'
+          AND bbti_nm.nm_fase_efectiva(g.origen_obligacion,g.nm_fase,g.factura_documento_id)='CON_FACTURA'
+          AND ($3::integer IS NULL OR w.id=$3::integer)
+          AND (w.vigencia_desde IS NULL OR w.vigencia_desde<=current_date) AND (w.vigencia_hasta IS NULL OR w.vigencia_hasta>=current_date)
+          AND (p.documento_id=$1::integer OR g.factura_documento_id=$1::integer
+            OR EXISTS(SELECT 1 FROM documentos.grupo_factura_documentos m WHERE m.grupo_factura_id=g.id AND m.documento_id=$1::integer AND m.estado='activo')
+            OR EXISTS(SELECT 1 FROM documentos.grupo_factura_documentos m JOIN documentos.documento_relaciones r ON r.documento_origen_id=m.documento_id
+              WHERE m.grupo_factura_id=g.id AND m.estado='activo' AND m.tipo_relacion='adjunto_guia'
+                AND r.tipo_relacion='guia_ni_oc_os' AND r.nm_activa AND r.nm_principal_id=p.id AND r.documento_destino_id=$1::integer))
+        GROUP BY g.id,co.empresa_codigo,co.cliente_destino_id,co.expediente_v1_id ORDER BY g.id`,[actor.documentoId,actor.actorId,actor.workspaceId??null]);
+      for(const g of groups){
+        const key=g.id+':'+actor.actorId+':'+g.workspace;if(seen.has(key))continue;seen.add(key);
+        const scope:Scope={empresa:g.empresa_codigo,clienteId:Number(g.cliente_destino_id),expedienteId:Number(g.expediente_v1_id),actorId:actor.actorId,workspaceId:Number(g.workspace)};
+        try{
+          const ids=await sql.begin(async tx=>{
+            await tx.unsafe('SET LOCAL jit=off');
+            const repo=new ArchivadoRepository({query:async<T>(q:string,v:unknown[])=>await tx.unsafe(q,v as any[]) as T[]});
+            return repo.planificarGrupoNm(Number(g.id),actor.actorId,Number(g.workspace));
+          });
+          for(const id of ids)await this.procesarDistribucionScoped(scope,id);
+        }catch(error){
+          // Domain commit is already durable. Preserve a sanitized retry reason in the existing audit log.
+          const code=/^NM_[A-Z_]+$/.test((error as Error)?.message??'')?(error as Error).message:'NM_DISTRIBUCION_POSTCOMMIT_PENDIENTE';
+          await sql`INSERT INTO core.auditoria_eventos(workspace_id,usuario_id,empresa_codigo,modulo,entidad,entidad_id,accion,descripcion,despues)
+            VALUES(${Number(g.workspace)}::integer,${actor.actorId}::integer,${g.empresa_codigo},'documentos','grupo_factura',${String(g.id)},
+              'NM_DISTRIBUCION_POSTCOMMIT_PENDIENTE','Distribución pendiente de regularización',
+              ${JSON.stringify({grupoFacturaId:Number(g.id),documentoId:actor.documentoId,actorEfectivoId:actor.actorId,codigo:code})}::jsonb)`;
+        }
+      }
+    }
+  }
+
   habilitado(){return this.config.get<string>('R2_NAS_ARCHIVE_ENABLED')==='true';}
   visorHabilitado(){return this.config.get<string>('R2_NAS_VIEWER_ENABLED')==='true';}
   private requireViewerEnabled(){
@@ -290,7 +333,7 @@ export class ArchivadoRuntimeService {
       throw new ForbiddenException('ARCHIVADO_PERMISO_REQUERIDO');
     const rows=await sql`SELECT id FROM documentos.expedientes WHERE id=${expedienteId} AND empresa_codigo=${empresa} AND cliente_destino_id=${clienteId}`;
     if(rows.length!==1)throw new ForbiddenException('ARCHIVADO_CONTEXTO_NO_AUTORIZADO');
-    return{empresa,clienteId,expedienteId};
+    return{empresa,clienteId,expedienteId,actorId:Number(p.sub),workspaceId:Number(p.workspaceId)};
   }
   async resumen(expedienteId:number,authorization?:string){this.requireViewerEnabled();const s=await this.scope(expedienteId,authorization);return this.resumenScope(s);}
   private async resumenScope(s:Scope){
@@ -305,6 +348,48 @@ export class ArchivadoRuntimeService {
       GROUP BY coalesce(f.metadata->>'archivadoBloqueo',co.metadata->>'archivadoBloqueo')`;
     return{expedienteId:s.expedienteId,estados:rows,bloqueosNomenclatura:bloqueos};
   }
+  /** Recover native planning/destinations from durable domain rows, never from an historical backlog. */
+  private async recuperarDistribucionesNm(s:Scope){
+    const cutoff=this.config.get<string>('R2_NAS_ACTIVATION_FROM');
+    if(!cutoff||!Number.isFinite(Date.parse(cutoff)))return {recuperadas:0,estado:'NM_CORTE_NO_CONFIGURADO'};
+    const rows=await sql.unsafe(`SELECT DISTINCT a.documento_id,a.archivo_id,
+        coalesce($4::integer,a.solicitado_por) AS actor_id
+      FROM documentos.archivados_documentales a JOIN documentos.documentos_archivos f ON f.id=a.archivo_id
+      JOIN documentos.documentos d ON d.id=a.documento_id AND d.estado='confirmado'
+      JOIN documentos.grupos_factura g ON g.estado<>'anulado'
+      JOIN documentos.documentos factura ON factura.id=g.factura_documento_id AND factura.estado='confirmado'
+      LEFT JOIN bbti_nm.distribuciones_documentales distrib ON distrib.grupo_factura_id=g.id AND distrib.archivo_id=a.archivo_id
+        AND distrib.periodo_anio=extract(year FROM factura.fecha_emision)::integer
+        AND distrib.periodo_mes=extract(month FROM factura.fecha_emision)::integer AND distrib.nas_destino=a.nas_destino
+      WHERE a.nm_contrato AND a.confirmado_en IS NOT NULL AND a.confirmado_en>=$5::timestamptz
+        AND a.empresa_codigo=$1 AND a.cliente_destino_id=$2 AND a.expediente_id IS NOT DISTINCT FROM $3::bigint
+        AND f.documento_id=a.documento_id AND f.version=a.version AND f.hash_sha256=a.sha256
+        AND f.metadata->>'archivadoNuevo'='true'
+        AND (distrib.id IS NULL OR (distrib.modalidad='COPIA' AND distrib.deseada AND distrib.trabajo_estado<>'COMPLETADO'))
+        AND jsonb_array_length(bbti_nm.nm_justificaciones(g.id,a.documento_id,
+          extract(year FROM factura.fecha_emision)::integer,extract(month FROM factura.fecha_emision)::integer))>0
+      ORDER BY a.documento_id,a.archivo_id LIMIT 100`,[s.empresa,s.clienteId,s.expedienteId,s.actorId??null,cutoff]);
+    let recuperadas=0;
+    for(const row of rows){
+      if(!Number.isSafeInteger(Number(row.actor_id))||Number(row.actor_id)<=0)continue;
+      const actor=Number(row.actor_id);
+      const workspaces=await sql.unsafe(`SELECT w.id FROM auth.usuario_workspaces w JOIN core.sistemas sistema ON sistema.id=w.sistema_id
+        WHERE w.usuario_id=$1 AND w.empresa_codigo=$2 AND w.cliente_destino_id=$3 AND w.estado='activo'
+          AND sistema.codigo='DOCUMENTAL' AND sistema.estado='activo' AND ($4::integer IS NULL OR w.id=$4)
+          AND (w.vigencia_desde IS NULL OR w.vigencia_desde<=current_date) AND (w.vigencia_hasta IS NULL OR w.vigencia_hasta>=current_date)
+        ORDER BY w.id LIMIT 1`,[actor,s.empresa,s.clienteId,s.workspaceId??null]);
+      if(!workspaces.length)continue;
+      const workspaceId=Number(workspaces[0].id);
+      const ids=await sql.begin(async tx=>{
+        await tx.unsafe('SET LOCAL jit=off');
+        return new ArchivadoRepository({query:async<T>(q:string,v:unknown[])=>await tx.unsafe(q,v as any[]) as T[]})
+          .planificarDocumentoNm(Number(row.documento_id),actor,workspaceId);
+      });
+      for(const id of new Set(ids)){await this.procesarDistribucionScoped({...s,actorId:actor,workspaceId},id);recuperadas++;}
+    }
+    return {recuperadas};
+  }
+
   async regularizar(expedienteId:number,authorization?:string){
     this.requireEnabled();
     const s=await this.scope(expedienteId,authorization,true);
@@ -318,13 +403,22 @@ export class ArchivadoRuntimeService {
         GROUP BY d.id ORDER BY min(f.metadata->>'archivadoIntentadoEn') NULLS FIRST,d.id LIMIT 20`;
       for(const d of docs)await this.documental!.registrarDocumentoConfirmado(tx,Number(d.id),null,'REGULARIZACION_MANUAL');
     });
-    return this.procesarContexto(s);
+    const custodia=await this.procesarContexto(s);
+    const distribuciones=await this.recuperarDistribucionesNm(s);
+    return {custodia,distribuciones};
   }
   async alGuardar(documentoIds:number[],archivoIds:number[]){return this.procesarDocumentosConfirmados(documentoIds,archivoIds);}
   /** Existing operational invocation may call this method; no cron/timer is created. */
   async ejecutarDiario(){this.requireEnabled();const scopes=await sql<Scope[]>`SELECT DISTINCT empresa_codigo AS empresa,cliente_destino_id AS "clienteId",expediente_id AS "expedienteId"
-    FROM documentos.archivados_documentales WHERE confirmado_en IS NOT NULL AND trabajo_estado<>'COMPLETADO' ORDER BY empresa_codigo,cliente_destino_id,expediente_id LIMIT 100`;
-    for(const s of scopes)await this.procesarContexto(s);return{contextos:scopes.length};}
+    FROM documentos.archivados_documentales a WHERE confirmado_en IS NOT NULL AND (trabajo_estado<>'COMPLETADO' OR nm_contrato AND EXISTS(
+      SELECT 1 FROM documentos.grupos_factura g JOIN documentos.documentos factura ON factura.id=g.factura_documento_id AND factura.estado='confirmado'
+      WHERE g.estado<>'anulado' AND jsonb_array_length(bbti_nm.nm_justificaciones(g.id,a.documento_id,
+        extract(year FROM factura.fecha_emision)::integer,extract(month FROM factura.fecha_emision)::integer))>0
+        AND NOT EXISTS(SELECT 1 FROM bbti_nm.distribuciones_documentales d WHERE d.archivo_id=a.archivo_id AND d.grupo_factura_id=g.id
+          AND d.periodo_anio=extract(year FROM factura.fecha_emision)::integer AND d.periodo_mes=extract(month FROM factura.fecha_emision)::integer
+          AND d.nas_destino=a.nas_destino AND (d.modalidad='DIRECTA' OR d.trabajo_estado='COMPLETADO' OR NOT d.deseada))))
+      ORDER BY empresa_codigo,cliente_destino_id,expediente_id LIMIT 100`;
+    for(const s of scopes){await this.procesarContexto(s);await this.recuperarDistribucionesNm(s);}return{contextos:scopes.length};}
   async procesarReservaExactaDev():Promise<ResultadoMove>{
     throw new ForbiddenException('ARCHIVADO_FOCAL_546_CERRADO');
   }
@@ -374,8 +468,8 @@ export class ArchivadoRuntimeService {
       desde:policy.desde,...(policy.permanente===true?{permanente:true}:{hasta:policy.hasta}),identidad:identity};
   }
 
-  private async procesarContexto(s:Scope,exacta?:Exacta):Promise<{resultados:ResultadoMove[];expedienteId:number|null;estados:any[];bloqueosNomenclatura:any[]}>{
-    this.requireEnabled();const nas=this.nas(),repo=new ArchivadoRepository(this.db());
+  private async construirEjecutor(s:Scope,exacta?:Exacta,connection?:any):Promise<ArchivadoMoveService>{
+    this.requireEnabled();const nas=this.nas(),repo=new ArchivadoRepository(connection?{query:async<T>(q:string,v:unknown[])=>await connection.unsafe(q,v as any[]) as T[]}:this.db());
     const cuenta=this.config.get<string>('R2_ACCOUNT_ID')||this.config.get<string>('CLOUDFLARE_ACCOUNT_ID');
     const bucket=this.config.get<string>('R2_BUCKET')||this.config.get<string>('R2_BUCKET_NAME')||this.config.get<string>('STORAGE_R2_BUCKET');
     if(!cuenta||!bucket)throw new ServiceUnavailableException('ARCHIVADO_R2_IDENTIDAD_NO_CONFIGURADA');
@@ -386,11 +480,11 @@ export class ArchivadoRuntimeService {
     const deleteEligible=deleteRequested&&await this.permitido({id:exacta!.id,archivo_id:exacta!.archivoId,documento_id:exacta!.documentoId,
       version:exacta!.version,empresa_codigo:s.empresa,cliente_destino_id:s.clienteId});
     const service=new ArchivadoMoveService(repo,r2,nas,{
-      conExclusion:async(row,work)=>{const c=await sql.reserve();try{
+      conExclusion:async(row,work)=>{const c=connection??await sql.reserve();try{
         const keys=[row.r2_key,...(row.contexto?.origenFisico?[row.contexto.origenFisico.key]:[]),...(row.contexto?.origenMaterializacion?[row.contexto.origenMaterializacion.key]:[])].sort();
         const run=async(i:number):Promise<any>=>i===keys.length?work():conExclusionFisica(c,row.r2_cuenta,row.r2_bucket,keys[i],()=>run(i+1));
         return await run(0);
-      }finally{c.release();}},
+      }finally{if(!connection)c.release();}},
       verificarLectura:async row=>{
         // Actual viewer acceptance is an explicit future gate, never inferred from a build.
         if(this.config.get<string>('R2_NAS_VIEWER_ACCEPTED')!=='true')return false;
@@ -436,6 +530,40 @@ export class ArchivadoRuntimeService {
         return r?.safe===true;
       },
     },{eliminacionRealHabilitada:deleteEligible,autorizacionDurableRequerida:production});
+    return service;
+  }
+  async procesarDistribucion(expedienteId:number,id:string,authorization?:string){
+    this.requireEnabled();
+    const s=await this.scope(expedienteId,authorization,true);
+    if(!Number.isSafeInteger(s.actorId)||Number(s.actorId)<=0||!Number.isSafeInteger(s.workspaceId)||Number(s.workspaceId)<=0)
+      throw new ForbiddenException('NM_DISTRIBUCION_ACTOR_REQUERIDO');
+    return this.procesarDistribucionScoped(s,id);
+  }
+  private async procesarDistribucionScoped(s:Scope,id:string){
+    const repo=new ArchivadoRepository(this.db());
+    const original=await repo.leerDistribucionAutorizada(id,s.actorId!,s.workspaceId!);
+    if(original.distribucion.empresa_codigo!==s.empresa || Number(original.distribucion.cliente_destino_id)!==s.clienteId
+      || Number(original.distribucion.expediente_id)!==s.expedienteId)throw new ForbiddenException('NM_DISTRIBUCION_CONTEXTO_NO_AUTORIZADO');
+    // Separate from R2 deletion authorization: no exact R2 reservation is passed to the executor.
+    const connection=await sql.reserve();let locked=false,releaseSafe=true;
+    const physical='nm-destino:'+original.distribucion.destino_id;
+    try {
+      const [guard]=await connection.unsafe('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked',[physical]);
+      if(guard?.locked!==true)throw new Error('NM_DESTINO_EN_OPERACION_EXTERNA');locked=true;
+      const service=await this.construirEjecutor(s,undefined,connection);
+      return{distribucionId:id,resultado:await service.procesarDistribucionExacta(id,s.actorId!,s.workspaceId!)};
+    } finally {
+      if(locked){
+        try{const [guard]=await connection.unsafe('SELECT pg_advisory_unlock(hashtextextended($1,0)) AS unlocked',[physical]);
+          if(guard?.unlocked!==true)throw new Error('NM_DESTINO_UNLOCK_NO_ACREDITADO');}
+        catch(error){releaseSafe=false;throw error;}
+      }
+      if(releaseSafe)connection.release();
+    }
+  }
+  private async procesarContexto(s:Scope,exacta?:Exacta):Promise<{resultados:ResultadoMove[];expedienteId:number|null;estados:any[];bloqueosNomenclatura:any[]}>{
+    const service=await this.construirEjecutor(s,exacta);
+    const production=this.config.get<string>('NODE_ENV')==='production';
     const resultados:ResultadoMove[]=[];
     if(exacta){
       resultados.push(await service.procesarReservaExacta(exacta.id,exacta.archivoId,exacta.documentoId,

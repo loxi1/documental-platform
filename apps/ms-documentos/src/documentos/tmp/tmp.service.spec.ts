@@ -795,4 +795,18 @@ describe('TEMP OCR candidato sin persistencia documental', () => {
     expect(nats.send).not.toHaveBeenCalled();
   });
 
+  it('Factura Compras derives OCR context from the persisted document scope, not OP defaults',async()=>{
+    const {service,nats}=fixture();
+    row.metadata.comprasFactura={origen:'COMPRAS',expedienteId:3,documentoBaseId:827,tipoDocumental:'FACTURA',tipoRelacion:'adjunto_factura'};
+    await service.procesarOcr(50,actor,'FACTURA');
+    expect(nats.send).toHaveBeenCalledWith('ocr.procesar-archivo',expect.objectContaining({areaOrigen:'COMPRAS',canalIngreso:'COMPRAS_EDITAR_UPLOAD',expedienteId:3,documentoBaseId:827,tipoRelacionSugerida:'adjunto_factura'}));
+  });
+  it('existing DONE candidate keeps provenance and is not reprocessed to correct its historic context',async()=>{
+    const {service,nats,storage}=fixture();
+    row.metadata.comprasFactura={origen:'COMPRAS',expedienteId:3,documentoBaseId:827,tipoDocumental:'FACTURA',tipoRelacion:'adjunto_factura'};
+    row.metadata.ocrCandidate={status:'DONE',tipoEsperado:'FACTURA',contextoCarga:{areaOrigen:'FINANZAS',canalIngreso:'TEMP_REGULARIZACION_OP'},resultado:{ok:true}};
+    await service.procesarOcr(50,actor,'FACTURA');expect(nats.send).not.toHaveBeenCalled();expect(storage.statObject).not.toHaveBeenCalled();
+    expect(row.metadata.ocrCandidate.contextoCarga.areaOrigen).toBe('FINANZAS');
+  });
+
 });

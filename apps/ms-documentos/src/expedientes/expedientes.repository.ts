@@ -1236,6 +1236,121 @@ export class ExpedientesRepository {
     return { total: Number(totalRows[0]?.total ?? 0), limit, offset, data: rows };
   }
 
+  private async getRecepcionesOperativas(filters:{empresa:string;anio?:number;mes?:number;q?:string;limit?:number;offset?:number;criterioPeriodo?:string;tipoPrincipal?:string;nmFase?:string;soloPendientesFinanzas?:boolean},scope?:{workspaceId:number;clienteDestinoId:number|null},executor:SqlExecutor=sql){
+    if(filters.criterioPeriodo!==(filters.nmFase==='CON_FACTURA'?'EMISION_FACTURA':'CREACION_RECEPCION')||filters.tipoPrincipal!=='OC,OS'||!['CON_FACTURA','SIN_FACTURA'].includes(filters.nmFase??'')||filters.soloPendientesFinanzas)
+      throw new BadRequestException('RECEPCION_FILTROS_INVALIDOS');
+    if(!scope||![scope.workspaceId,scope.clienteDestinoId].every(v=>Number.isSafeInteger(v)&&Number(v)>0)||!filters.empresa)
+      throw new BadRequestException('RECEPCION_CONTEXTO_REQUERIDO');
+    if((filters.nmFase!=='SIN_FACTURA'||filters.anio!==undefined||filters.mes!==undefined)&&(!Number.isInteger(filters.anio)||Number(filters.anio)<1||Number(filters.anio)>9999||!Number.isInteger(filters.mes)||Number(filters.mes)<1||Number(filters.mes)>12))
+      throw new BadRequestException('RECEPCION_PERIODO_REQUERIDO');
+    const year=Number(filters.anio),month=Number(filters.mes),inicio=filters.anio===undefined?null:`${String(year).padStart(4,'0')}-${String(month).padStart(2,'0')}-01`,fin=filters.anio===undefined?null:`${String(month===12?year+1:year).padStart(4,'0')}-${String(month===12?1:month+1).padStart(2,'0')}-01`;
+    const limit=filters.limit??51,offset=filters.offset??0,q=filters.q?.trim()||null;
+    if(!Number.isSafeInteger(limit)||limit<1||limit>201||!Number.isSafeInteger(offset)||offset<0||q!==null&&(q.length<3||q.length>200))throw new BadRequestException('RECEPCION_PAGINACION_BUSQUEDA_INVALIDA');
+    const like=q?`%${q}%`:null;
+    const rows=await executor`
+      WITH autorizados AS MATERIALIZED (
+        SELECT g.id AS grupo_id,g.creado_en AS grupo_creado,g.creado_por AS grupo_autor,g.metadata AS grupo_metadata,
+          bbti_nm.nm_fase_efectiva(g.origen_obligacion,g.nm_fase,g.factura_documento_id) AS fase,
+          p.id AS principal_id,p.documento_id AS principal_documento_id,p.tipo_principal,
+          co.empresa_codigo,co.cliente_destino_id,co.centro_costo_codigo,
+          e.id AS expediente_id,e.codigo_expediente,e.descripcion,e.estado AS expediente_estado,
+          pd.numero AS principal_numero,pd.fecha_emision AS principal_fecha,pd.razon_social_emisor AS principal_proveedor,pd.ruc_emisor AS principal_ruc,
+          fd.id AS factura_id,fd.serie AS factura_serie,fd.numero AS factura_numero,fd.fecha_emision AS factura_fecha,
+          fd.razon_social_emisor AS factura_proveedor,fd.ruc_emisor AS factura_ruc,fd.monto_total,fd.moneda
+        FROM documentos.grupos_factura g
+        JOIN documentos.documentos_operativos_principales p ON p.id=g.documento_operativo_principal_id
+        JOIN documentos.contenedores_operativos co ON co.id=p.contenedor_operativo_id
+        JOIN documentos.expedientes e ON e.id=co.expediente_v1_id
+        JOIN documentos.documentos pd ON pd.id=p.documento_id
+        LEFT JOIN documentos.documentos fd ON fd.id=g.factura_documento_id AND fd.tipo_documental='FACTURA' AND fd.estado='confirmado'
+        WHERE g.origen_obligacion='FACTURA' AND g.estado<>'anulado' AND p.tipo_principal IN ('OC','OS')
+          AND p.estado='activo' AND p.es_principal_activo AND co.estado='activo'
+          AND co.empresa_codigo=${filters.empresa} AND co.cliente_destino_id=${scope.clienteDestinoId}::integer
+          AND e.empresa_codigo=co.empresa_codigo AND e.cliente_destino_id=co.cliente_destino_id
+          AND EXISTS(SELECT 1 FROM auth.usuario_workspaces w JOIN core.sistemas s ON s.id=w.sistema_id
+            WHERE w.id=${scope.workspaceId}::integer AND w.empresa_codigo=co.empresa_codigo AND w.cliente_destino_id=co.cliente_destino_id
+              AND w.estado='activo' AND s.codigo='DOCUMENTAL' AND s.estado='activo'
+              AND (w.vigencia_desde IS NULL OR w.vigencia_desde<=current_date) AND (w.vigencia_hasta IS NULL OR w.vigencia_hasta>=current_date))
+      ), filtrados AS MATERIALIZED (
+        SELECT a.*,periodo.fecha_operativa
+        FROM autorizados a
+        CROSS JOIN LATERAL (
+          SELECT CASE WHEN a.fase='SIN_FACTURA'
+            THEN a.grupo_creado
+            ELSE a.factura_fecha::timestamp AT TIME ZONE 'America/Lima'
+          END AS fecha_operativa
+        ) periodo
+        WHERE a.fase=${filters.nmFase!} AND a.fase<>'RESERVADA'
+          AND (a.fase<>'CON_FACTURA' OR a.factura_id IS NOT NULL)
+          AND CASE WHEN a.fase='SIN_FACTURA' THEN true
+            ELSE a.factura_fecha>=${inicio}::date
+              AND a.factura_fecha<${fin}::date END
+          AND (${like}::text IS NULL OR concat_ws(' ',a.codigo_expediente,a.descripcion,a.centro_costo_codigo,a.principal_numero,a.principal_proveedor,a.principal_ruc,
+            a.factura_serie,a.factura_numero,a.factura_proveedor,a.factura_ruc,
+            concat_ws('-',NULLIF(a.factura_serie,''),NULLIF(a.factura_numero,''))) ILIKE ${like}
+            OR EXISTS(SELECT 1 FROM documentos.grupo_factura_documentos m JOIN documentos.documentos d ON d.id=m.documento_id WHERE m.grupo_factura_id=a.grupo_id AND m.estado='activo'
+              AND concat_ws(' ',d.serie,d.numero,d.razon_social_emisor,d.ruc_emisor,
+                concat_ws('-',NULLIF(d.serie,''),NULLIF(d.numero,''))) ILIKE ${like}))
+      ), pagina AS MATERIALIZED (
+        SELECT * FROM filtrados ORDER BY fecha_operativa DESC,grupo_id DESC LIMIT ${limit} OFFSET ${offset}
+      )
+      SELECT jsonb_build_object('expediente_id',a.expediente_id,'expedienteId',a.expediente_id,'empresa_codigo',a.empresa_codigo,
+        'codigo_expediente',a.codigo_expediente,'descripcion',a.descripcion,'expediente_estado',a.expediente_estado,
+        'grupoFacturaId',a.grupo_id,'grupo_factura_id',a.grupo_id,'nmFase',a.fase,'nm_fase',a.fase,'origenObligacion','FACTURA',
+        'documento_operativo_principal_id',a.principal_id,'documento_principal_id',a.principal_documento_id,
+        'documento_principal_tipo',a.tipo_principal,'documento_principal_numero',a.principal_numero,
+        'codigo_centro_costo',a.centro_costo_codigo,'fechaOperativa',CASE WHEN a.fase='CON_FACTURA'
+          THEN a.factura_fecha::text ELSE a.fecha_operativa::text END,
+        'criterioPeriodo',${filters.criterioPeriodo}::text,
+        'periodo_anio',CASE WHEN a.fase='CON_FACTURA' THEN EXTRACT(YEAR FROM a.factura_fecha)::integer ELSE NULL END,
+        'periodo_mes',CASE WHEN a.fase='CON_FACTURA' THEN EXTRACT(MONTH FROM a.factura_fecha)::integer ELSE NULL END,'factura_id',a.factura_id,'documento_id',a.factura_id,
+        'fecha_emision',a.factura_fecha,'serie',a.factura_serie,'numero',a.factura_numero,'monto_total',a.monto_total,'moneda',a.moneda,
+        'razon_social_emisor',COALESCE(a.factura_proveedor,a.principal_proveedor),'ruc_emisor',COALESCE(a.factura_ruc,a.principal_ruc),
+        'autorOriginalId',a.grupo_autor,'creadoEn',a.grupo_creado,
+        'documento_principal',jsonb_build_object('documentoId',a.principal_documento_id,'tipo',a.tipo_principal,'numero',a.principal_numero,'archivoId',pa.id,'fechaEmision',a.principal_fecha),
+        'documentos',COALESCE(docs.documentos,'[]'::jsonb),'documentos_relacionados',COALESCE(docs.documentos,'[]'::jsonb),
+        'relacionesGuiaNi',COALESCE(pares.relaciones,'[]'::jsonb),
+        'filaFactura',jsonb_build_object('expedienteId',a.expediente_id,'grupoFacturaId',a.grupo_id,'nmFase',a.fase,
+          'factura',CASE WHEN a.factura_id IS NULL THEN NULL ELSE jsonb_build_object('documentoId',a.factura_id,'archivoId',fa.id,'serie',a.factura_serie,'numero',a.factura_numero,'fechaEmision',a.factura_fecha,'montoTotal',a.monto_total,'proveedorNombre',a.factura_proveedor,'proveedorRuc',a.factura_ruc) END,
+          'principal',jsonb_build_object('documentoId',a.principal_documento_id,'archivoId',pa.id,'tipo',a.tipo_principal,'numero',a.principal_numero),
+          'centroCosto',jsonb_build_object('codigo',a.centro_costo_codigo),'documentos',COALESCE(docs.documentos,'[]'::jsonb),
+          'relacionesGuiaNi',COALESCE(pares.relaciones,'[]'::jsonb))) AS row
+      FROM pagina a
+      LEFT JOIN LATERAL(SELECT f.id FROM documentos.documentos_archivos f WHERE f.documento_id=a.principal_documento_id ORDER BY f.es_version_actual DESC NULLS LAST,f.version DESC,f.id DESC LIMIT 1) pa ON true
+      LEFT JOIN LATERAL(SELECT f.id FROM documentos.documentos_archivos f WHERE f.documento_id=a.factura_id ORDER BY f.es_version_actual DESC NULLS LAST,f.version DESC,f.id DESC LIMIT 1) fa ON true
+      LEFT JOIN LATERAL (
+        WITH miembros AS (
+          SELECT m.documento_id::integer,m.id AS pertenencia_id,m.tipo_relacion,'DIRECTA'::text AS procedencia,NULL::integer AS guia_origen_id
+          FROM documentos.grupo_factura_documentos m WHERE m.grupo_factura_id=a.grupo_id AND m.estado='activo'
+          UNION ALL
+          SELECT r.documento_destino_id,NULL::bigint,'adjunto_nota_ingreso','DERIVADA_GUIA_NI',r.documento_origen_id
+          FROM documentos.grupo_factura_documentos m JOIN documentos.documento_relaciones r ON r.documento_origen_id=m.documento_id
+          JOIN documentos.documentos n ON n.id=r.documento_destino_id AND n.tipo_documental='NOTA_INGRESO' AND n.estado<>'anulado' AND n.cliente_abreviatura=a.empresa_codigo
+          WHERE m.grupo_factura_id=a.grupo_id AND m.estado='activo' AND m.tipo_relacion='adjunto_guia'
+            AND r.tipo_relacion='guia_ni_oc_os' AND r.nm_activa AND r.nm_principal_id=a.principal_id
+        ), unicos AS (SELECT DISTINCT ON(documento_id) * FROM miembros ORDER BY documento_id,pertenencia_id NULLS LAST)
+        SELECT jsonb_agg(jsonb_build_object('documentoId',d.id,'grupoFacturaDocumentoId',m.pertenencia_id,'tipoDocumental',d.tipo_documental,
+          'tipoRelacion',m.tipo_relacion,'procedencia',m.procedencia,'guiaDocumentoId',m.guia_origen_id,'serie',d.serie,'numero',d.numero,'fechaEmision',d.fecha_emision,
+          'proveedorNombre',d.razon_social_emisor,'proveedorRuc',d.ruc_emisor,'estado',d.estado,'archivoId',f.id,'nombreArchivo',f.nombre_archivo,'version',f.version,
+          'autorOriginalId',original.creado_por,'creadoEn',d.creado_en AT TIME ZONE 'UTC','actorVersionId',f.creado_por,'versionCreadaEn',f.creado_en AT TIME ZONE 'UTC') ORDER BY d.tipo_documental,d.id) AS documentos
+        FROM unicos m JOIN documentos.documentos d ON d.id=m.documento_id AND d.estado<>'anulado' AND d.cliente_abreviatura=a.empresa_codigo
+        LEFT JOIN LATERAL(SELECT * FROM documentos.documentos_archivos f WHERE f.documento_id=d.id ORDER BY f.es_version_actual DESC NULLS LAST,f.version DESC,f.id DESC LIMIT 1) f ON true
+        LEFT JOIN LATERAL(SELECT creado_por FROM documentos.documentos_archivos f WHERE f.documento_id=d.id ORDER BY f.version,f.id LIMIT 1) original ON true
+      ) docs ON true
+      LEFT JOIN LATERAL (
+        SELECT jsonb_agg(jsonb_build_object('guiaDocumentoId',g.id,'guiaGrupoFacturaDocumentoId',m.id,'relacionGuiaNiId',r.id,
+          'niDocumentoId',CASE WHEN r.nm_principal_id=a.principal_id AND n.tipo_documental='NOTA_INGRESO' AND n.estado<>'anulado' AND n.cliente_abreviatura=a.empresa_codigo THEN n.id ELSE NULL END,
+          'estado',CASE WHEN r.id IS NULL THEN 'NO_ACREDITADA' WHEN r.nm_principal_id=a.principal_id AND n.tipo_documental='NOTA_INGRESO' AND n.estado<>'anulado' AND n.cliente_abreviatura=a.empresa_codigo THEN 'EXPLICITA' ELSE 'INCONSISTENTE' END) ORDER BY g.id) AS relaciones
+        FROM documentos.grupo_factura_documentos m JOIN documentos.documentos g ON g.id=m.documento_id AND g.tipo_documental='GUIA_REMISION' AND g.estado<>'anulado'
+        LEFT JOIN documentos.documento_relaciones r ON r.documento_origen_id=g.id AND r.tipo_relacion='guia_ni_oc_os' AND r.nm_activa
+        LEFT JOIN documentos.documentos n ON n.id=r.documento_destino_id
+        WHERE m.grupo_factura_id=a.grupo_id AND m.estado='activo' AND m.tipo_relacion='adjunto_guia'
+      ) pares ON true
+      ORDER BY a.fecha_operativa DESC,a.grupo_id DESC
+    `;
+    return rows.map((r:any)=>r.row);
+  }
+
   async getRevisionContable(filters: {
     empresa: string;
     anio?: number;
@@ -1244,7 +1359,10 @@ export class ExpedientesRepository {
     limit?: number;
     offset?: number;
     soloPendientesFinanzas?: boolean;
-  }, finanzas?: { workspaceId: number; clienteDestinoId: number | null }) {
+    criterioPeriodo?: string;
+    tipoPrincipal?: string;
+    nmFase?: string;
+  }, finanzas?: { workspaceId: number; clienteDestinoId: number | null }, operativoExecutor:SqlExecutor=sql) {
     /**
      * Regla contable oficial:
      * - La FACTURA confirmada es la unidad de salida.
@@ -1256,6 +1374,9 @@ export class ExpedientesRepository {
      * - Una factura histórica sin Grupo V2 permanece visible y devuelve
      *   grupo/principal nulos y documentos relacionados vacíos.
      */
+    if(filters.criterioPeriodo!==undefined||filters.tipoPrincipal!==undefined||filters.nmFase!==undefined)
+      return this.getRecepcionesOperativas(filters,finanzas,operativoExecutor);
+
     const anio = Number(filters.anio);
     const mes = Number(filters.mes);
     const tienePeriodo =
@@ -1465,7 +1586,8 @@ export class ExpedientesRepository {
           ),
 
           'guia', canon.guia,
-          'notaIngreso', canon.nota_ingreso,
+          'notaIngreso', CASE WHEN jsonb_array_length(ni_lectura.notas)=1 THEN ni_lectura.notas->0 ELSE NULL END,
+          'notasIngreso', ni_lectura.notas,
           'transferencia', canon.transferencia,
           'detraccion', canon.detraccion,
           'requiereRevisionFinanzas',
@@ -1591,6 +1713,8 @@ export class ExpedientesRepository {
             'grupoFacturaId', gfd.grupo_factura_id,
             'documentoId', d2.id,
             'tipoRelacion', gfd.tipo_relacion,
+            'procedencia',gfd.procedencia,
+            'guiaDocumentoId',gfd.guia_documento_id,
             'tipoDocumental', d2.tipo_documental,
             'serie', d2.serie,
             'numero', d2.numero,
@@ -1606,19 +1730,56 @@ export class ExpedientesRepository {
           )
           ORDER BY gfd.creado_en ASC, gfd.id ASC
         ) AS documentos
-        FROM documentos.grupo_factura_documentos gfd
+        FROM (
+          SELECT DISTINCT ON (x.documento_id) x.* FROM (
+            SELECT m.id,m.grupo_factura_id,m.documento_id,m.tipo_relacion,m.estado,m.creado_en,
+              'DIRECTA'::text AS procedencia,NULL::integer AS guia_documento_id
+            FROM documentos.grupo_factura_documentos m WHERE m.grupo_factura_id=v2.grupo_factura_id AND m.estado='activo'
+            UNION ALL
+            SELECT NULL::bigint,m.grupo_factura_id,r.documento_destino_id,'adjunto_nota_ingreso','activo',m.creado_en,
+              'DERIVADA_GUIA_NI',r.documento_origen_id
+            FROM documentos.grupo_factura_documentos m
+            JOIN documentos.documentos guia_ni ON guia_ni.id=m.documento_id
+              AND guia_ni.tipo_documental='GUIA_REMISION' AND guia_ni.estado='confirmado'
+              AND guia_ni.cliente_abreviatura=e.empresa_codigo
+            JOIN documentos.documento_relaciones r ON r.documento_origen_id=m.documento_id
+              AND r.tipo_relacion='guia_ni_oc_os' AND r.nm_activa AND r.nm_principal_id=v2.documento_operativo_principal_id
+            JOIN documentos.documentos ni ON ni.id=r.documento_destino_id AND ni.tipo_documental='NOTA_INGRESO' AND ni.estado='confirmado'
+              AND ni.cliente_abreviatura=e.empresa_codigo
+              AND EXISTS(SELECT 1 FROM documentos.expediente_documentos ed_ni
+                JOIN documentos.expedientes e_ni ON e_ni.id=ed_ni.expediente_id
+                WHERE ed_ni.documento_id=ni.id AND ed_ni.expediente_id=e.id
+                  AND e_ni.empresa_codigo=v2.empresa_codigo_v2
+                  AND e_ni.cliente_destino_id=v2.cliente_destino_id_v2)
+            WHERE m.grupo_factura_id=v2.grupo_factura_id AND m.estado='activo' AND m.tipo_relacion='adjunto_guia'
+          ) x ORDER BY x.documento_id,x.id NULLS LAST
+        ) gfd
         JOIN documentos.documentos d2
           ON d2.id = gfd.documento_id
         LEFT JOIN LATERAL (
           SELECT da.*
           FROM documentos.documentos_archivos da
           WHERE da.documento_id = d2.id
+            AND (gfd.procedencia<>'DERIVADA_GUIA_NI' OR (
+              da.empresa_codigo=v2.empresa_codigo_v2 AND da.cliente_destino_id=v2.cliente_destino_id_v2
+              AND da.expediente_id=e.id))
           ORDER BY da.es_version_actual DESC NULLS LAST, da.version DESC NULLS LAST, da.id DESC
           LIMIT 1
         ) da2 ON true
         WHERE gfd.grupo_factura_id = v2.grupo_factura_id
           AND gfd.estado = 'activo'
       ) docs ON true
+
+      -- One read-only collection from the same authorized, deduplicated documents[] projection.
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(jsonb_agg(x.doc ORDER BY (x.doc->>'documentoId')::integer),'[]'::jsonb) AS notas
+        FROM (
+          SELECT DISTINCT ON ((j.doc->>'documentoId')::integer) j.doc
+          FROM jsonb_array_elements(COALESCE(docs.documentos,'[]'::jsonb)) AS j(doc)
+          WHERE j.doc->>'tipoDocumental'='NOTA_INGRESO'
+          ORDER BY (j.doc->>'documentoId')::integer
+        ) x
+      ) ni_lectura ON true
 
       /*
        * Resumen canónico para BANDEJA.
@@ -1803,6 +1964,9 @@ export class ExpedientesRepository {
           OR fp.razon_social_emisor ILIKE ${like}
           OR fp.ruc_emisor ILIKE ${like}
           OR v2.documento_principal_numero ILIKE ${like}
+          OR EXISTS(SELECT 1 FROM jsonb_array_elements(ni_lectura.notas) AS n(doc)
+            JOIN documentos.documentos ni_busqueda ON ni_busqueda.id=(n.doc->>'documentoId')::integer
+            WHERE concat_ws(' ',ni_busqueda.numero,ni_busqueda.serie,ni_busqueda.razon_social_emisor,ni_busqueda.ruc_emisor) ILIKE ${like})
           OR EXISTS (
             SELECT 1
             FROM documentos.grupo_factura_documentos gfd_busqueda
@@ -1866,6 +2030,7 @@ export class ExpedientesRepository {
         v2.grupo_factura_metadata,
         canon.guia,
         canon.nota_ingreso,
+        ni_lectura.notas,
         canon.transferencia,
         canon.detraccion,
         finanzas_pendiente.requiere_revision_finanzas
@@ -2145,6 +2310,7 @@ export class ExpedientesRepository {
       return mapCommonAccountingRowToLegacy(common, legacy);
     });
   }
+
 
 
   async getRevisionContableOrdenPago(

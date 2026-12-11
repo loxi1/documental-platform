@@ -1,4 +1,8 @@
 export interface RevisionContableParams {
+  criterioPeriodo?: 'CREACION_RECEPCION' | 'EMISION_FACTURA';
+  tipoPrincipal?: 'OC,OS';
+  nmFase?: 'CON_FACTURA' | 'SIN_FACTURA';
+
   empresa?: string;
   anio?: number | string;
   mes?: number | string;
@@ -19,6 +23,10 @@ export interface RevisionContablePeriodo {
 }
 
 export interface RevisionContableItem {
+  nmFase?: 'CON_FACTURA' | 'SIN_FACTURA' | 'RESERVADA';
+  fechaOperativa?: string | null;
+  criterioPeriodo?: 'CREACION_RECEPCION' | 'EMISION_FACTURA';
+
   expediente_id?: number | string;
   expedienteId?: number | string;
   correlativo?: string;

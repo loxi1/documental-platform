@@ -105,19 +105,22 @@ describe('Permanent reservation fences all generic R2 mutations',()=>{
   it.each(['putObject','copyObject','deleteObject'] as const)('%s cannot mutate a confirmed reserved key',async method=>{
     const config={get:(k:string)=>({R2_NAS_ARCHIVE_ENABLED:'true',R2_ACCOUNT_ID:'test-account'} as any)[k]};
     const storage=new R2CargaSeguraStorage(config as any);
+    const send=jest.fn(async()=>{throw new Error('UNEXPECTED_STORAGE_IO');});(storage as any).client={send};
     unsafe.mockResolvedValue([{confirmado_en:new Date(),r2_estado:'PRESENTE'}]);
     const key='documentos/2026/11/BBTEC/OC_1.pdf';
     const input:any={provider:'r2',bucket:'test-bucket',key,sourceKey:'documentos/source.pdf',destinationKey:key};
-    await expect(conExclusionFisica(lock,'test-account','test-bucket',key,()=>
-      conExclusionFisica(lock,'test-account','test-bucket',input.sourceKey,()=>storage[method](input))))
+    const connection={unsafe:async(q:string,v:any[])=>q.startsWith('SELECT confirmado_en')?unsafe(q,v):[{locked:true}]};
+    await expect(storage.conSesionFisica(connection as any,'test-bucket',[key,input.sourceKey],async()=>{await storage[method](input);}))
       .rejects.toThrow('ARCHIVADO_RESERVA_CONFIRMADA_INMUTABLE');
-    expect(unsafe).toHaveBeenCalledTimes(1);
+    expect(unsafe).toHaveBeenCalledTimes(1);expect(send).not.toHaveBeenCalled();
   });
   it('uncertain identity cannot be recreated even before the document binding is complete',async()=>{
     const config={get:(k:string)=>({R2_NAS_ARCHIVE_ENABLED:'true',R2_ACCOUNT_ID:'test-account'} as any)[k]};
     const storage=new R2CargaSeguraStorage(config as any),key='documentos/2026/11/BBTEC/OC_1.pdf';
+    (storage as any).client={send:jest.fn(async()=>{throw new Error('UNEXPECTED_STORAGE_IO');})};
     unsafe.mockResolvedValue([{confirmado_en:null,r2_estado:'ELIMINACION_INCIERTA'}]);
-    await expect(conExclusionFisica(lock,'test-account','test-bucket',key,()=>storage.putObject({provider:'r2',bucket:'test-bucket',key} as any))).rejects.toThrow('ARCHIVADO_RESERVA_CONFIRMADA_INMUTABLE');
+    const connection={unsafe:async(q:string,v:any[])=>q.startsWith('SELECT confirmado_en')?unsafe(q,v):[{locked:true}]};
+    await expect(storage.conSesionFisica(connection as any,'test-bucket',[key],()=>storage.putObject({provider:'r2',bucket:'test-bucket',key} as any))).rejects.toThrow('ARCHIVADO_RESERVA_CONFIRMADA_INMUTABLE');
   });
   it('the direct guided/version upload uses the same durable fence',async()=>{
     const send=jest.fn(),release=jest.fn();

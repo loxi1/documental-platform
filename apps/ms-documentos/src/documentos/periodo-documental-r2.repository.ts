@@ -1,3 +1,4 @@
+import { resolverMaestroNm } from './archivado/archivado-nomenclatura';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { sql } from '@documental/database';
 
@@ -58,6 +59,64 @@ function normalizarRelacion(row: SqlRow): PeriodoR2Relacion {
 
 @Injectable()
 export class PeriodoDocumentalR2Repository {
+  /** Native reception identity, independent of linked invoices and their periods.
+   * Reuse the persisted founder/principal and immutable confirmed master custody.
+   * Personal workspace equality with the original uploader is not required.
+   */
+  async verificarMaestroGuiaNm(
+    actor: {workspaceId:number;empresaCodigo:string;clienteDestinoId:number;actorId:number},
+    documentoId:number,
+  ):Promise<{expedienteId:number;documentoBaseId:number;grupoOrigenId:number}> {
+    if (![documentoId,actor.workspaceId,actor.actorId,actor.clienteDestinoId].every(v=>Number.isSafeInteger(v)&&v>0))
+      throw new BadRequestException('NM_VERSION_CONTEXTO_INVALIDO');
+    const rows=await sql<any[]>`
+      SELECT d.numero,d.serie,d.ruc_emisor,g.id AS grupo_id,p.documento_id AS base_id,
+        pd.tipo_documental AS principal_tipo,pd.numero AS principal_numero,
+        c.expediente_v1_id AS expediente_id,a.version,a.ruta_relativa
+      FROM documentos.documentos d
+      JOIN documentos.grupos_factura g ON g.id=d.nm_grupo_origen AND g.estado<>'anulado'
+      JOIN documentos.documentos_operativos_principales p ON p.id=g.documento_operativo_principal_id
+        AND p.estado='activo' AND p.es_principal_activo AND p.tipo_principal IN ('OC','OS')
+      JOIN documentos.contenedores_operativos c ON c.id=p.contenedor_operativo_id AND c.estado='activo'
+      JOIN documentos.expedientes e ON e.id=c.expediente_v1_id
+        AND e.empresa_codigo=c.empresa_codigo AND e.cliente_destino_id=c.cliente_destino_id
+      JOIN documentos.documentos pd ON pd.id=p.documento_id AND pd.tipo_documental=p.tipo_principal
+        AND pd.estado='confirmado' AND pd.cliente_abreviatura=c.empresa_codigo
+      JOIN auth.usuario_workspaces w ON w.id=${actor.workspaceId}::integer AND w.usuario_id=${actor.actorId}::integer
+        AND w.empresa_codigo=c.empresa_codigo AND w.cliente_destino_id=c.cliente_destino_id AND w.estado='activo'
+        AND (w.vigencia_desde IS NULL OR w.vigencia_desde<=current_date)
+        AND (w.vigencia_hasta IS NULL OR w.vigencia_hasta>=current_date)
+      JOIN core.sistemas sistema ON sistema.id=w.sistema_id AND sistema.codigo='DOCUMENTAL' AND sistema.estado='activo'
+      JOIN documentos.archivados_documentales a ON a.documento_id=d.id AND a.nm_contrato
+        AND a.nm_clase='MAESTRO_RECEPCION' AND a.confirmado_en IS NOT NULL
+        AND a.empresa_codigo=c.empresa_codigo AND a.cliente_destino_id=c.cliente_destino_id
+        AND a.expediente_id=c.expediente_v1_id AND a.periodo_anio IS NULL AND a.periodo_mes IS NULL
+      JOIN documentos.documentos_archivos f ON f.id=a.archivo_id AND f.documento_id=d.id
+        AND f.version=a.version AND f.hash_sha256=a.sha256
+        AND f.empresa_codigo=c.empresa_codigo AND f.cliente_destino_id=c.cliente_destino_id
+        AND f.expediente_id=c.expediente_v1_id AND f.storage_bucket=a.r2_bucket AND f.storage_key=a.r2_key
+      WHERE d.id=${documentoId}::integer AND d.nm_contrato AND d.tipo_documental='GUIA_REMISION'
+        AND d.estado='confirmado' AND d.cliente_abreviatura=c.empresa_codigo
+        AND c.empresa_codigo=${actor.empresaCodigo}::text AND c.cliente_destino_id=${actor.clienteDestinoId}::integer
+    `;
+    if(!rows.length)throw new BadRequestException('NM_VERSION_MAESTRO_NO_ACREDITADO');
+    let context:{expedienteId:number;documentoBaseId:number;grupoOrigenId:number}|undefined;
+    for(const row of rows){
+      const next={expedienteId:Number(row.expediente_id),documentoBaseId:Number(row.base_id),grupoOrigenId:Number(row.grupo_id)};
+      if(!Object.values(next).every(v=>Number.isSafeInteger(v)&&v>0)||context&&JSON.stringify(context)!==JSON.stringify(next))
+        throw new BadRequestException('NM_VERSION_CONTEXTO_INCOMPATIBLE');
+      const extension=String(row.ruta_relativa).split('.').pop()!;
+      let expected:string;
+      try{expected=resolverMaestroNm({empresa:actor.empresaCodigo,tipo:'GUIA_REMISION',numero:row.numero,serie:row.serie,
+        ruc:row.ruc_emisor,version:Number(row.version),extension,grupoOrigenId:next.grupoOrigenId,
+        principal:{tipo:row.principal_tipo,numero:row.principal_numero}});}
+      catch{throw new BadRequestException('NM_VERSION_IDENTIDAD_MAESTRA_INCOMPLETA');}
+      if(expected!==row.ruta_relativa)throw new BadRequestException('NM_VERSION_IDENTIDAD_MAESTRA_INCOMPLETA');
+      context=next;
+    }
+    return context!;
+  }
+
   /** Identity proof only: never recomputes a historical period during replay. */
   async verificarIdentidadGrupo(
     contexto: PeriodoR2Contexto,

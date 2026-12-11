@@ -12,6 +12,8 @@ export function mapCargaSeguraResultToHttp(
   result: CargaSeguraResult,
 ): CargaSeguraHttpMappedResult {
   switch (result.kind) {
+    case 'NM_ALMACEN':
+      return { status: result.nuevoDocumento ? HttpStatus.CREATED : HttpStatus.OK, data: result };
     case 'CREATED':
       return {
         status: HttpStatus.CREATED,

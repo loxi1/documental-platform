@@ -44,12 +44,27 @@ export async function getWorkspaceDocumentalV2(id: string | number) {
 
 
 function unwrapData<T>(payload: unknown, fallback: T): T {
-  if (payload && typeof payload === "object" && "data" in payload) {
-    const data = (payload as { data?: unknown }).data;
-    return (data ?? fallback) as T;
+  let value = payload;
+  for (let depth=0; depth<3 && value && typeof value==='object' && !Array.isArray(value); depth++) {
+    const r=value as Record<string,unknown>;
+    if(r.success===false)throw new Error('No se pudo completar la operación documental.');
+    if(!('data' in r) || (r.success!==true && Object.keys(r).some(k=>!['data','message','requestId','timestamp'].includes(k))))break;
+    value=r.data;
   }
+  return (value ?? fallback) as T;
+}
 
-  return (payload ?? fallback) as T;
+export type FacturaRecepcionCandidata = {documentoId:number;numeroDocumento?:string;proveedorNombre?:string;proveedorRuc?:string;yaTieneGrupoFacturaV2?:boolean};
+export async function listarFacturasRegularizablesNm(principalId:number,grupoFundadorId:number,texto:string) {
+  const {data}=await api.get('/documental-v2/facturas-candidatas',{params:{documentoOperativoPrincipalId:principalId,grupoFundadorId,texto,pagina:1,limite:20}});
+  const rows=unwrapData<FacturaRecepcionCandidata[]>(data,[]);
+  if(!Array.isArray(rows))throw new Error('Consulta de Facturas inválida.');
+  return rows;
+}
+export async function vincularFacturaRegularizacionNm(input:{documentoOperativoPrincipalId:number;facturaDocumentoId:number;
+  recepcion:import('./carga-segura').RecepcionFacturaCompras}) {
+  const {data}=await api.post('/documental-v2/grupos-factura/asociar',input);
+  return unwrapData<Record<string,unknown>>(data,{});
 }
 
 export async function getDocumentosCandidatosPrincipal(params: GetDocumentosCandidatosPrincipalParams) {

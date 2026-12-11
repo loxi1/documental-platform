@@ -353,6 +353,9 @@ export class ExpedientesController {
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
     @Query('soloPendientesFinanzas') soloPendientesFinanzas?: string,
+    @Query('criterioPeriodo') criterioPeriodo?: string,
+    @Query('tipoPrincipal') tipoPrincipal?: string,
+    @Query('nmFase') nmFase?: string,
   ) {
     return this.service.getRevisionContable({
       empresa,
@@ -362,6 +365,9 @@ export class ExpedientesController {
       limit: limit ? Number(limit) : undefined,
       offset: offset ? Number(offset) : undefined,
       soloPendientesFinanzas: soloPendientesFinanzas === 'true',
+      ...(criterioPeriodo !== undefined ? { criterioPeriodo } : {}),
+      ...(tipoPrincipal !== undefined ? { tipoPrincipal } : {}),
+      ...(nmFase !== undefined ? { nmFase } : {}),
     }, workspaceId ? {
       workspaceId: Number(workspaceId),
       clienteDestinoId: clienteDestinoId ? Number(clienteDestinoId) : null,

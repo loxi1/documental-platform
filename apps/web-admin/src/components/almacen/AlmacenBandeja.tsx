@@ -1,4 +1,6 @@
 "use client";
+import { useRouter } from 'next/navigation';
+import { RecepcionAnticipadaModal } from './RecepcionAnticipadaModal';
 
 import flatpickr from "flatpickr";
 import monthSelectPlugin from "flatpickr/dist/plugins/monthSelect";
@@ -29,6 +31,9 @@ import type { RevisionContableItem } from "@/types/revision-contable";
 type UnknownRecord = Record<string, unknown>;
 
 const PAGE_SIZE_OPTIONS = ["25", "50", "100"];
+
+// Contrato BE01-B y carga/recuperación N:M integrados; aceptación visual PO pendiente.
+const RECEPCION_OPERATIVA_HABILITADA: boolean = true;
 
 function asRecord(value: unknown): UnknownRecord | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -106,6 +111,190 @@ function guiaRecord(item: RevisionContableItem) {
 
 function notaIngresoRecord(item: RevisionContableItem) {
   return nestedRecord(filaFactura(item), "notaIngreso", "nota_ingreso");
+}
+
+function esProyeccionOperativa(item: RevisionContableItem) {
+  const fila = filaFactura(item);
+  const grupoId = grupoFacturaId(item);
+
+  return (
+    (item.criterioPeriodo === "CREACION_RECEPCION" ||
+      item.criterioPeriodo === "EMISION_FACTURA") &&
+    (item.nmFase === "CON_FACTURA" ||
+      item.nmFase === "SIN_FACTURA") &&
+    fila !== null &&
+    grupoId != null &&
+    String(fila.grupoFacturaId) === String(grupoId) &&
+    fila.nmFase === item.nmFase &&
+    Array.isArray(fila.documentos) &&
+    Array.isArray(fila.relacionesGuiaNi)
+  );
+}
+
+function documentosAdjuntosPorTipo(
+  item: RevisionContableItem,
+  tipo: "GUIA_REMISION" | "NOTA_INGRESO",
+): UnknownRecord[] {
+  const row = itemRecord(item);
+  const grupoId = grupoFacturaId(item);
+
+  const operativa = esProyeccionOperativa(item);
+
+  const adjuntos = operativa
+    ? filaFactura(item)?.documentos
+    : [
+        row.documentos_adjuntos,
+        row.documentosadjuntos,
+        row.documentos,
+      ].find(Array.isArray);
+
+  // Compatibilidad con la proyeccion singular existente.
+  if (!Array.isArray(adjuntos)) {
+    const canonico =
+      tipo === "GUIA_REMISION"
+        ? guiaRecord(item)
+        : notaIngresoRecord(item);
+
+    return canonico ? [canonico] : [];
+  }
+
+  if (grupoId == null || grupoId === "") return [];
+
+  const encontrados = new Map<string, UnknownRecord>();
+
+  for (const value of adjuntos) {
+    const doc = asRecord(value);
+    if (!doc) continue;
+
+    const tipoDoc = text(
+      nestedValue(doc, "tipoDocumental", "tipo_documental"),
+      "",
+    ).toUpperCase();
+
+    const grupoDoc = nestedValue(
+      doc,
+      "grupoFacturaId",
+      "grupo_factura_id",
+    );
+
+    const documentoId = nestedValue(
+      doc,
+      "documentoId",
+      "documento_id",
+    );
+
+    if (
+      tipoDoc !== tipo ||
+      ((!operativa || grupoDoc != null) &&
+        String(grupoDoc) !== String(grupoId)) ||
+      documentoId == null ||
+      documentoId === ""
+    ) {
+      continue;
+    }
+
+    encontrados.set(String(documentoId), doc);
+  }
+
+  return [...encontrados.values()];
+}
+
+type PosicionGuiaNi = {
+  key: string;
+  guia: UnknownRecord | null;
+  ni: UnknownRecord | null;
+  estado: string;
+};
+
+function identidadDocumento(record: UnknownRecord) {
+  return String(
+    nestedValue(record, "documentoId", "documento_id") ?? ""
+  );
+}
+
+function posicionesGuiaNi(
+  item: RevisionContableItem,
+): PosicionGuiaNi[] {
+  const guias = documentosAdjuntosPorTipo(item, "GUIA_REMISION");
+  const notas = documentosAdjuntosPorTipo(item, "NOTA_INGRESO");
+
+  const relacionesRaw = filaFactura(item)?.relacionesGuiaNi;
+
+  const relaciones = Array.isArray(relacionesRaw)
+    ? relacionesRaw
+        .map(asRecord)
+        .filter((r): r is UnknownRecord => r !== null)
+    : [];
+
+  const notasPorId = new Map(
+    notas.map((ni) => [identidadDocumento(ni), ni]),
+  );
+
+  const utilizadas = new Set<string>();
+
+  const posiciones: PosicionGuiaNi[] = guias.map((guia) => {
+    const guiaId = identidadDocumento(guia);
+
+    const candidatas = relaciones.filter(
+      (r) => String(r.guiaDocumentoId) === guiaId,
+    );
+
+    const relacion =
+      candidatas.length === 1 ? candidatas[0] : null;
+
+    const niId = String(relacion?.niDocumentoId ?? "");
+
+    const pertenenciaValida =
+      guia.grupoFacturaDocumentoId != null &&
+      String(relacion?.guiaGrupoFacturaDocumentoId) ===
+        String(guia.grupoFacturaDocumentoId);
+
+    const usosNi = relaciones.filter(
+      (r) =>
+        r.estado === "EXPLICITA" &&
+        String(r.niDocumentoId ?? "") === niId,
+    );
+
+    const ni =
+      relacion?.estado === "EXPLICITA" &&
+      relacion.relacionGuiaNiId != null &&
+      pertenenciaValida &&
+      niId !== "" &&
+      usosNi.length === 1 &&
+      !utilizadas.has(niId)
+        ? notasPorId.get(niId) ?? null
+        : null;
+
+    if (ni) utilizadas.add(niId);
+
+    return {
+      key: `guia-${guiaId}`,
+      guia,
+      ni,
+      estado: ni
+        ? "EXPLICITA"
+        : candidatas.length > 1 ||
+            relacion?.estado === "INCONSISTENTE" ||
+            relacion?.estado === "EXPLICITA"
+          ? "INCONSISTENTE"
+          : "NO_ACREDITADA",
+    };
+  });
+
+  for (const ni of notas) {
+    const niId = identidadDocumento(ni);
+
+    if (utilizadas.has(niId)) continue;
+
+    posiciones.push({
+      key: `ni-independiente-${niId}`,
+      guia: null,
+      ni,
+      estado: "NO_ACREDITADA",
+    });
+  }
+
+  return posiciones;
 }
 
 function facturaSerie(item: RevisionContableItem) {
@@ -259,6 +448,10 @@ function formatDateCompact(value: unknown) {
 }
 
 function fechaEmision(item: RevisionContableItem) {
+  if (RECEPCION_OPERATIVA_HABILITADA) {
+    return formatDateCompact(item.fechaOperativa);
+  }
+
   return formatDateCompact(fechaEmisionRaw(item));
 }
 
@@ -311,6 +504,17 @@ function documentoIdentidad(record: UnknownRecord | null) {
 }
 
 function FacturaCell({ item }: { item: RevisionContableItem }) {
+  if (
+    item.nmFase === "SIN_FACTURA" &&
+    filaFactura(item)?.factura === null
+  ) {
+    return (
+      <span className="font-medium">
+        Sin Factura
+      </span>
+    );
+  }
+
   return (
     <div>
       <div className="font-medium leading-tight">{facturaSerie(item)}</div>
@@ -369,6 +573,84 @@ function DocumentoCanonicoCell({
   );
 }
 
+function DocumentosRelacionadosCell({
+  posiciones,
+  tipo,
+}: {
+  posiciones: PosicionGuiaNi[];
+  tipo: "GUIA" | "NI";
+}) {
+  if (!posiciones.length) {
+    return <span className="text-muted-foreground">—</span>;
+  }
+
+  return (
+    <div className="space-y-1">
+      {posiciones.map((posicion) => {
+        const record =
+          tipo === "GUIA" ? posicion.guia : posicion.ni;
+
+        const independiente =
+          tipo === "NI" && record && !posicion.guia;
+
+        const titulo = independiente
+          ? "NI sin relación acreditada con una Guía"
+          : posicion.estado === "INCONSISTENTE"
+            ? "Relación Guía–NI inconsistente"
+            : posicion.estado === "NO_ACREDITADA"
+              ? "Relación Guía–NI no acreditada"
+              : "Relación Guía–NI acreditada";
+
+        return (
+          <div
+            key={posicion.key}
+            className="flex h-6 items-center whitespace-nowrap"
+            title={titulo}
+          >
+            <span
+              className={
+                record
+                  ? "font-medium"
+                  : "text-muted-foreground"
+              }
+            >
+              {documentoIdentidad(record)}
+              {independiente ? "*" : ""}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function DocumentosMultiplesCell({
+  records,
+  label,
+}: {
+  records: UnknownRecord[];
+  label: string;
+}) {
+  if (!records.length) {
+    return <DocumentoCanonicoCell record={null} label={label} />;
+  }
+
+  return (
+    <div className="space-y-1">
+      {records.map((record, index) => (
+        <div
+          key={String(
+            nestedValue(record, "documentoId", "documento_id") ?? index,
+          )}
+          className="whitespace-nowrap"
+        >
+          <DocumentoCanonicoCell record={record} label={label} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ActionsCell({ item }: { item: RevisionContableItem }) {
   const expId = expedienteId(item);
   const grupoId = grupoFacturaId(item);
@@ -424,6 +706,8 @@ function ActionsCell({ item }: { item: RevisionContableItem }) {
 }
 
 export function AlmacenBandeja() {
+  const router=useRouter();
+  const [recepcionAbierta,setRecepcionAbierta]=useState(false);
   const contexto = getContexto();
   const empresa = normalizeEmpresa(contexto?.empresa);
   const [selectedPeriod, setSelectedPeriod] = useState<{ anio: number; mes: number } | null>(() => { const now = new Date(); return { anio: now.getFullYear(), mes: now.getMonth() + 1 }; });
@@ -439,26 +723,38 @@ export function AlmacenBandeja() {
     });
     return () => picker.destroy();
   }, []);
+  const [sinFactura, setSinFactura] = useState(false);
   const [search, setSearch] = useState("");
   const [pageSize, setPageSize] = useState("50");
   const [page, setPage] = useState(1);
 
   const normalizedSearch = search.trim();
   const hasSearch = normalizedSearch.length >= 3;
-  const hasOperationalQuery = consultedPeriod !== null;
+  const hasOperationalQuery = (RECEPCION_OPERATIVA_HABILITADA && sinFactura) || consultedPeriod !== null;
 
   const params = useMemo(
     () => {
       const numericPageSize = Number(pageSize);
       return {
-        anio: consultedPeriod?.anio,
-        mes: consultedPeriod?.mes,
+        ...(RECEPCION_OPERATIVA_HABILITADA
+          ? {
+              criterioPeriodo: sinFactura
+                ? ("CREACION_RECEPCION" as const)
+                : ("EMISION_FACTURA" as const),
+              tipoPrincipal: "OC,OS" as const,
+              nmFase: sinFactura
+                ? ("SIN_FACTURA" as const)
+                : ("CON_FACTURA" as const),
+            }
+          : {}),
+        anio: RECEPCION_OPERATIVA_HABILITADA && sinFactura ? undefined : consultedPeriod?.anio,
+        mes: RECEPCION_OPERATIVA_HABILITADA && sinFactura ? undefined : consultedPeriod?.mes,
         q: hasSearch ? normalizedSearch : undefined,
         limit: hasOperationalQuery ? numericPageSize + 1 : undefined,
         offset: hasOperationalQuery ? (page - 1) * numericPageSize : undefined,
       };
     },
-    [consultedPeriod, hasOperationalQuery, hasSearch, normalizedSearch, page, pageSize],
+    [consultedPeriod, hasOperationalQuery, hasSearch, normalizedSearch, page, pageSize, sinFactura],
   );
 
   const { data, isLoading, isFetching, error, refetch } =
@@ -467,29 +763,28 @@ export function AlmacenBandeja() {
 
   const rows = useMemo(
    () =>
-     isFetching || error || !selectedPeriod
+     isFetching || error || (!selectedPeriod && !(RECEPCION_OPERATIVA_HABILITADA && sinFactura))
        ? []
-       : (data?.items ?? [])
+       : RECEPCION_OPERATIVA_HABILITADA
+         ? (data?.items ?? [])
+         : (data?.items ?? [])
            .filter(isFacturaRow)
            .filter((item) => {
              const periodo = fechaEmisionPeriodo(fechaEmisionRaw(item));
  
              return (
                periodo !== null &&
-               periodo.anio === selectedPeriod.anio &&
-               periodo.mes === selectedPeriod.mes
+               periodo.anio === selectedPeriod?.anio &&
+               periodo.mes === selectedPeriod?.mes
              );
            }),
-   [data?.items, isFetching, error, selectedPeriod],
+   [data?.items, isFetching, error, selectedPeriod, sinFactura],
  );
 
   // La búsqueda textual ya fue aplicada por el backend antes de paginar.
-  // Mantener únicamente las filas validadas por período de emisión.
+  // El contrato operativo resuelve fase y período antes de paginar.
+  // El filtro por emisión permanece exclusivamente para el contrato legacy.
   const filteredRows = rows;
-
-  useEffect(() => {
-    setPage(1);
-  }, [search, pageSize]);
 
   const numericPageSize = Number(pageSize);
   const hasNextPage = filteredRows.length > numericPageSize;
@@ -500,18 +795,24 @@ export function AlmacenBandeja() {
 
   return (
     <main className="space-y-4">
-      <div>
+      {recepcionAbierta && <RecepcionAnticipadaModal onClose={()=>setRecepcionAbierta(false)}
+        onConfirmed={(expedienteId,grupoId)=>{setRecepcionAbierta(false);router.push(`/almacen/${expedienteId}/editar?grupoFacturaId=${grupoId}`);}}/>}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">Almacén</h1>
-        <p className="text-sm text-muted-foreground">
-          Bandeja por factura para consultar recepción y adjuntar Guía o Nota de ingreso.
-        </p>
+
+        <Button
+          type="button"
+          onClick={()=>setRecepcionAbierta(true)}
+        >
+          <FilePlus2 className="h-4 w-4" />
+          Adjuntar guía sin factura
+        </Button>
       </div>
 
       {error ? (
         <Card>
           <CardContent className="py-4 text-sm text-red-600">
-            No se pudo cargar la bandeja de Almacén desde la fuente común por
-            factura.
+            No se pudo cargar la bandeja de Almacén.
           </CardContent>
         </Card>
       ) : null}
@@ -529,14 +830,32 @@ export function AlmacenBandeja() {
                   className="h-9 w-full cursor-pointer rounded-md border border-input bg-background pl-9 pr-3 text-sm shadow-sm" />
               </div>
             </label>
+            <label className="flex h-9 shrink-0 items-center gap-2 px-2 text-sm">
+              <input
+                type="checkbox"
+                checked={sinFactura}
+                disabled={!RECEPCION_OPERATIVA_HABILITADA}
+                onChange={(event) => {
+                  if (!RECEPCION_OPERATIVA_HABILITADA) return;
+                  setSinFactura(event.target.checked);
+                  setPage(1);
+                }}
+                className="h-4 w-4 rounded border-input accent-primary"
+              />
+              <span className="whitespace-nowrap">Sin Factura</span>
+            </label>
             <Input className="h-9 min-w-0 flex-1"
               placeholder="Buscar factura, OC/OS, centro de costo, proveedor, RUC, guía o NI..."
               aria-label="Buscar documentos de Almacén"
-              value={search} onChange={(event) => setSearch(event.target.value)} />
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(1);
+              }} />
             <Button className="h-9 shrink-0" type="button"
-              disabled={!selectedPeriod || !empresa.trim() || isFetching || (normalizedSearch.length > 0 && !hasSearch)}
+              disabled={(!selectedPeriod && !sinFactura) || !empresa.trim() || isFetching || (normalizedSearch.length > 0 && !hasSearch)}
               onClick={() => {
-                if (!selectedPeriod) return;
+                if (!selectedPeriod && !sinFactura) return;
                 setPage(1);
                 if (page === 1) void refetch();
               }}>
@@ -554,12 +873,22 @@ export function AlmacenBandeja() {
               <EmptyHeader>
                 <EmptyMedia variant="icon">📦</EmptyMedia>
                 <EmptyTitle>
-                  {hasSearch ? "Sin facturas para Almacén" : "Buscar facturas para Almacén"}
+                  {RECEPCION_OPERATIVA_HABILITADA
+                    ? "Sin recepciones para Almacén"
+                    : hasSearch
+                      ? "Sin facturas para Almacén"
+                      : "Buscar facturas para Almacén"}
                 </EmptyTitle>
                 <EmptyDescription>
-                  {hasSearch
-                    ? "No se encontraron facturas para la búsqueda realizada."
-                    : "Seleccione el período de emisión y pulse Consultar. Puede filtrar por factura, OC/OS, centro de costo, proveedor, RUC, guía o NI."}
+                  {RECEPCION_OPERATIVA_HABILITADA
+                    ? sinFactura
+                      ? "No se encontraron recepciones pendientes sin Factura con los filtros seleccionados. No requieren período contable."
+                      : !selectedPeriod
+                        ? "Seleccione el período de emisión de Factura."
+                        : "No se encontraron Facturas para el período de emisión y los filtros seleccionados."
+                    : hasSearch
+                      ? "No se encontraron facturas para la búsqueda realizada."
+                      : "Seleccione el período de emisión y pulse Consultar. Puede filtrar por factura, OC/OS, centro de costo, proveedor, RUC, guía o NI."}
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -579,8 +908,14 @@ export function AlmacenBandeja() {
                         Proveedor
                       </th>
                       <th className="min-w-[92px] px-3 py-2.5">
-                        <span className="block leading-tight">Fecha de</span>
-                        <span className="block leading-tight">emisión</span>
+                        <span className="block leading-tight">
+                          Fecha de
+                        </span>
+                        <span className="block leading-tight">
+                          {RECEPCION_OPERATIVA_HABILITADA
+                            ? sinFactura ? "recepción" : "emisión Factura"
+                            : "emisión"}
+                        </span>
                       </th>
                       <th className="min-w-[115px] px-3 py-2.5">Guía</th>
                       <th className="min-w-[130px] px-3 py-2.5">
@@ -597,6 +932,9 @@ export function AlmacenBandeja() {
                     {pageRows.map((item) => {
                       const expId = expedienteId(item);
                       const grupoId = grupoFacturaId(item);
+                      const posiciones = esProyeccionOperativa(item)
+                        ? posicionesGuiaNi(item)
+                        : null;
                       const key = `${String(expId ?? "sin-exp")}-${String(
                         grupoId ??
                           `${facturaSerie(item)}-${facturaNumero(item)}`,
@@ -628,17 +966,31 @@ export function AlmacenBandeja() {
                           </td>
 
                           <td className="px-3 py-2.5">
-                            <DocumentoCanonicoCell
-                              record={guiaRecord(item)}
-                              label="Guía"
-                            />
+                            {posiciones !== null ? (
+                              <DocumentosRelacionadosCell
+                                posiciones={posiciones}
+                                tipo="GUIA"
+                              />
+                            ) : (
+                              <DocumentosMultiplesCell
+                                records={documentosAdjuntosPorTipo(item, "GUIA_REMISION")}
+                                label="Guía"
+                              />
+                            )}
                           </td>
 
                           <td className="px-3 py-2.5">
-                            <DocumentoCanonicoCell
-                              record={notaIngresoRecord(item)}
-                              label="Nota de ingreso"
-                            />
+                            {posiciones !== null ? (
+                              <DocumentosRelacionadosCell
+                                posiciones={posiciones}
+                                tipo="NI"
+                              />
+                            ) : (
+                              <DocumentosMultiplesCell
+                                records={documentosAdjuntosPorTipo(item, "NOTA_INGRESO")}
+                                label="Nota de ingreso"
+                              />
+                            )}
                           </td>
 
                           <td className="px-3 py-2.5 text-right">
@@ -662,7 +1014,10 @@ export function AlmacenBandeja() {
                     <select
                       className="h-8 rounded-lg border border-input bg-background px-2 text-xs"
                       value={pageSize}
-                      onChange={(event) => setPageSize(event.target.value)}
+                      onChange={(event) => {
+                        setPageSize(event.target.value);
+                        setPage(1);
+                      }}
                       aria-label="Registros por página"
                     >
                       {PAGE_SIZE_OPTIONS.map((option) => (

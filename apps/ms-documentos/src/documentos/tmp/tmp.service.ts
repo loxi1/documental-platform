@@ -472,7 +472,7 @@ export class TmpService {
   private documentalInput(raw: any, complete: boolean) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
       Object.keys(raw).some(k => !['tipoDocumental','expedienteId','documentoBaseId','grupoFacturaId',
-        'tipoRelacion','esPrincipal','orden','metadata','observacion'].includes(k)))
+        'tipoRelacion','esPrincipal','orden','metadata','observacion','recepcion'].includes(k)))
       throw new BadRequestException('TMP_DOCUMENTAL_INPUT_INVALID');
     const x = JSON.parse(JSON.stringify(raw));
     if (!['OC','OS','FACTURA'].includes(x.tipoDocumental) || !Number.isSafeInteger(x.expedienteId) || x.expedienteId <= 0)
@@ -488,6 +488,13 @@ export class TmpService {
       (x.grupoFacturaId != null && (!Number.isSafeInteger(x.grupoFacturaId) || x.grupoFacturaId <= 0)) ||
       (x.orden != null && (!Number.isSafeInteger(x.orden) || x.orden < 0)))
       throw new BadRequestException('TMP_DOCUMENTAL_CONTEXT_INVALID');
+    if(x.recepcion!=null){
+      if(x.tipoDocumental!=='FACTURA'||!this.documentalV2)throw new BadRequestException('NM_RECEPCION_SOLO_FACTURA');
+      x.recepcion=this.documentalV2.normalizarRecepcionNm(x.recepcion);
+      if(x.grupoFacturaId!=null&&x.grupoFacturaId!==x.recepcion.grupoFundadorId)throw new BadRequestException('NM_GRUPO_FUNDADOR_DIFERENTE');
+      x.grupoFacturaId=x.recepcion.grupoFundadorId;
+    }
+    if(x.tipoDocumental==='FACTURA'&&!x.recepcion&&x.grupoFacturaId!=null)throw new BadRequestException('TMP_COMPRAS_CONTEXT_CONFLICT');
     if (complete) {
       const f = x.metadata.fechaEmision;
       const d = typeof f === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(f) ? new Date(`${f}T00:00:00.000Z`) : new Date(NaN);
@@ -521,7 +528,7 @@ export class TmpService {
       const row = await this.repository.own(c, id, actor);
       const bound = row.metadata?.comprasFactura;
       if (bound && (input.tipoDocumental !== 'FACTURA' || input.expedienteId !== bound.expedienteId ||
-          input.documentoBaseId !== bound.documentoBaseId || input.grupoFacturaId != null))
+          input.documentoBaseId !== bound.documentoBaseId || (input.grupoFacturaId != null&&!input.recepcion)))
         throw new ConflictException('TMP_COMPRAS_CONTEXT_CONFLICT');
       // Se conserva la identidad de la carga; el actor de auditoría sigue siendo el validador real.
       if (actor[COMPRAS_FACTURA_ACCESS]) actor = { ...actor, idempotencyKey: row.idempotency_key };
@@ -539,15 +546,19 @@ export class TmpService {
         return null;
       }
       await this.documentos!.validarTemporalAntesDeReserva(c, row, input);
+      const recepcionNm=input.recepcion
+        ? await this.documentalV2!.prepararFacturaRecepcionNm(c,row,input,actor,fingerprint) : null;
+      const facturaNm=input.tipoDocumental==='FACTURA'&&!input.recepcion
+        ? await this.documentalV2!.prepararFacturaOrdinariaNm(c,row,input,actor,fingerprint) : null;
       const technicalDestination = buildCargaSeguraStorageKey({ operacionId: id, empresaCodigo: row.empresa_codigo,
         nombreArchivo: row.nombre_archivo_original, fecha: new Date(`${input.metadata.fechaEmision}T00:00:00.000Z`) });
       const archive = this.archivado
-        ? await this.archivado.prepararCompras(c, row, input, technicalDestination, actor, fingerprint)
+        ? await this.archivado.prepararCompras(c, row, input, technicalDestination, actor, fingerprint,facturaNm??undefined)
         : { destination: technicalDestination, reserva: null, bloqueo: undefined };
       const destination = archive.destination;
       await this.repository.saveDocumentalMetadata(c, id, { ...row.metadata, borradorDocumental: input,
         ...(archive.reserva || archive.bloqueo ? { archivadoReserva: archive.reserva, archivadoBloqueo: archive.bloqueo ?? null } : {}),
-        documentalFingerprint: fingerprint, destinoReservado: destination, promocionIdentity: actor.idempotencyKey,
+        ...(recepcionNm?{recepcionNm}:{}),...(facturaNm?{facturaNm}:{}), documentalFingerprint: fingerprint, destinoReservado: destination, promocionIdentity: actor.idempotencyKey,
         integration: { consumer, identity: actor.idempotencyKey, completed: false } });
       return destination;
     });
@@ -557,9 +568,10 @@ export class TmpService {
       persist: async (tx, row, destination) => {
         await this.repository.assertDocumentalScope(tx, row, input);
         const created = await this.documentos!.materializarTemporalConExecutor(tx, row, destination, input, actor);
+        await tx`UPDATE documentos.carga_operaciones SET documento_id=${created.documentoId},archivo_id=${created.archivoId} WHERE id=${id}`;
         const confirmed = await this.documentalV2!.integrarTemporalConExecutor(tx, created.confirmed, input,
-          { usuarioId: actor.actorId, requestId: actor.requestId, correlationId: actor.correlationId });
-        await this.archivado?.confirmar(tx, row, created.archivoId, created.documentoId);
+          { usuarioId: actor.actorId, workspaceId:actor.workspaceId, requestId: actor.requestId, correlationId: actor.correlationId },row.metadata?.facturaNm);
+        await this.archivado?.confirmar(tx, row, created.archivoId, created.documentoId,{actorId:actor.actorId,workspaceId:actor.workspaceId});
         await tx`UPDATE documentos.carga_operaciones SET documento_id=${created.documentoId}, archivo_id=${created.archivoId},
           metadata=jsonb_set(metadata,'{documentalResult}',${JSON.stringify({ ...confirmed, archivoId: created.archivoId,
             documentoId: created.documentoId, tempId: id })}::jsonb) WHERE id=${id}`;
@@ -594,12 +606,16 @@ export class TmpService {
         const transfer = { provider: 'r2' as const, bucket: row.storage_bucket, sourceKey: row.storage_key, destinationKey: key,
           operationIdentity: `tmp:${row.id}:${actor.idempotencyKey}`, hashSha256: row.hash_sha256,
           tamanoBytes: Number(row.tamano_bytes), contentType: row.content_type || 'application/octet-stream' };
+        const maestroNm=row.metadata?.archivadoReserva?.nmContrato===true;
+        const primerIntento=maestroNm ? await this.repository.iniciarCopiaMaestraNm(c,row,actor,key) : true;
         const existing = await this.storage.statObject({ provider: 'r2', bucket: row.storage_bucket, key });
         if (existing.exists) {
           await this.storage.verifyExistingObject(transfer);
         } else {
+          if(!primerIntento)throw new ConflictException('NM_TEMP_COPIA_INCIERTA_REQUIERE_CONCILIACION');
           await this.storage.copyObject(transfer);
         }
+        if(maestroNm)await this.storage.verifyExistingObject(transfer);
         await this.verify(row, key);
         await this.repository.promoted(c, row, actor, key, integration);
         row = await this.repository.own(c, id, actor);
@@ -621,7 +637,10 @@ export class TmpService {
     if (semanticReserved) {
       const extension=extensionArchivadoDesdeMime(row.content_type);
       const match=typeof key==='string'?/^documentos\/\d{4}\/(0[1-9]|1[0-2])\/([A-Z0-9_-]+)\/[A-Z0-9_,-]+\.(pdf|png|jpg)$/.exec(key):null;
-      if (!match||extension==='SIN_REGLA'||!String(key).endsWith('.'+extension)||match[2]!==row.empresa_codigo
+      const master=row.metadata?.archivadoReserva?.nmContrato===true && row.metadata?.archivadoReserva?.nmClase==='MAESTRO_OC_OS'
+        && row.metadata.archivadoReserva.key===key && typeof key==='string'
+        && new RegExp('^documentos/OC_OS/'+row.empresa_codigo+'/(OC|OS)_[0-9]{1,30}\\.(pdf|png|jpg)$').test(key);
+      if ((!match&&!master)||extension==='SIN_REGLA'||!String(key).endsWith('.'+extension)||(!master&&match![2]!==row.empresa_codigo)
           || typeof identity!=='string'||!identity.trim()
           || row.metadata?.destinoReservado !== key || row.metadata?.promocionIdentity !== identity)
         throw new ConflictException('TMP_DESTINATION_CONFLICT');
@@ -720,15 +739,20 @@ export class TmpService {
       throw new BadRequestException('TEMP_OCR_TIPO_NO_PERMITIDO');
     }
 
-    const compras = ['OC', 'OS'].includes(tipo);
-    if (canalIngreso !== undefined && (typeof canalIngreso !== 'string' || !compras || !['COMPRAS_NUEVO_UPLOAD_PRINCIPAL', 'COMPRAS_EDITAR_UPLOAD'].includes(String(canalIngreso)))) {
+    if (canalIngreso !== undefined && (typeof canalIngreso !== 'string' || !['OC','OS','FACTURA'].includes(tipo) ||
+        !['COMPRAS_NUEVO_UPLOAD_PRINCIPAL', 'COMPRAS_EDITAR_UPLOAD'].includes(canalIngreso)))
       throw new BadRequestException('TEMP_OCR_CANAL_NO_PERMITIDO');
-    }
-    const contextoCarga = { areaOrigen: compras ? 'COMPRAS' : 'FINANZAS',
-      canalIngreso: compras ? (canalIngreso as string | undefined) ?? null : 'TEMP_REGULARIZACION_OP' };
 
     const decision = await this.repository.locked(String(tempId), async c => {
       const row = await this.repository.own(c, tempId, actor);
+      const facturaCompras=tipo==='FACTURA' && row.metadata?.comprasFactura
+        ? comprasFacturaContext(row.metadata.comprasFactura.expedienteId,row.metadata.comprasFactura.documentoBaseId) : null;
+      const compras=['OC','OS'].includes(tipo)||!!facturaCompras;
+      if(canalIngreso!==undefined&&!compras)throw new BadRequestException('TEMP_OCR_CANAL_NO_PERMITIDO');
+      const contextoCarga = {areaOrigen:compras?'COMPRAS':'FINANZAS',
+        canalIngreso:compras?(canalIngreso as string|undefined)??(facturaCompras?'COMPRAS_EDITAR_UPLOAD':null):'TEMP_REGULARIZACION_OP',
+        ...(facturaCompras?{expedienteId:facturaCompras.expedienteId,documentoBaseId:facturaCompras.documentoBaseId,
+          tipoRelacionSugerida:facturaCompras.tipoRelacion}:{})};
 
       if (String(row.estado ?? '').toLowerCase() !== 'almacenada') {
         throw new ConflictException('TEMP_OCR_ESTADO_NO_ELEGIBLE');
@@ -797,6 +821,7 @@ export class TmpService {
         row,
         storageKey,
         attemptId,
+        contextoCarga,
       };
     });
 
@@ -828,6 +853,7 @@ export class TmpService {
     }
 
     const row = decision.row;
+    const contextoCarga = decision.contextoCarga;
     const clienteAbreviatura = String(
       row.empresa_codigo ?? '',
     ).trim().toUpperCase();
@@ -856,6 +882,8 @@ export class TmpService {
           areaOrigen: contextoCarga.areaOrigen,
           tipoEsperado: tipo,
           canalIngreso: contextoCarga.canalIngreso,
+          ...('expedienteId' in contextoCarga ? {expedienteId:contextoCarga.expedienteId,
+            documentoBaseId:contextoCarga.documentoBaseId,tipoRelacionSugerida:contextoCarga.tipoRelacionSugerida} : {}),
         })
         .pipe(timeout(120000)),
     );

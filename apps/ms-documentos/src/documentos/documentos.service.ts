@@ -1,3 +1,4 @@
+import { exigirAdmisionDocumentoFinanciero } from '../documental-v2/finanzas/admision-economica';
 import { ejecutarConfirmacion } from './archivado/archivado-postcommit';
 import { ArchivadoDocumentalService } from './archivado/archivado-documental.service';
 import type { SqlExecutor } from '../documental-v2/sql-executor';
@@ -473,6 +474,7 @@ export class DocumentosService {
     const extracted = metadata?.metadata ?? {};
 
     const guardar = async (tx?: SqlExecutor) => {
+      if(result.estado!=='confirmado'&&result.documento_id)await exigirAdmisionDocumentoFinanciero(tx??sql,Number(result.documento_id),String(result.tipo_propuesto));
       const update={documentoId:result.documento_id,tipoDocumental:result.tipo_propuesto,estado:'confirmado',metadata};
       if(tx) await this.repo.updateDocumentoOcrResult(update,tx);
       else await this.repo.updateDocumentoOcrResult(update);
@@ -480,13 +482,13 @@ export class DocumentosService {
       if(tx && result.documento_id) await this.archivado?.registrarDocumentoConfirmado(tx,Number(result.documento_id),usuarioId??null,'CONFIRMACION_SIMPLE',result.archivo_id?Number(result.archivo_id):undefined);
       return confirmed;
     };
-    const confirmado = await ejecutarConfirmacion(this.archivado,()=>this.archivado?.habilitado()?sql.begin(async tx=>{
+    const confirmado = await ejecutarConfirmacion(this.archivado,()=>sql.begin(async tx=>{
       const rows=await tx`SELECT id FROM documentos.ocr_resultados WHERE id=${id}
         AND documento_id IS NOT DISTINCT FROM ${result.documento_id}::integer
         AND archivo_id IS NOT DISTINCT FROM ${result.archivo_id}::integer FOR UPDATE`;
       if(rows.length!==1)throw new ConflictException('ARCHIVADO_CONFIRMACION_CAMBIO_CONCURRENTE');
       return guardar(tx);
-    }):guardar());
+    }));
 
     await this.documentoEventos.registrarEvento({
       documentoId: result.documento_id ? Number(result.documento_id) : null,
@@ -805,6 +807,24 @@ export class DocumentosService {
     usuarioId?: number,
     authorization?: string,
   ) {
+    // The HTTP controller supplies no usuarioId. Resolve the effective actor from
+    // the validated token, never from candidate ownership or client metadata.
+    if (authorization === undefined && (!Number.isSafeInteger(usuarioId) || Number(usuarioId) <= 0))
+      throw new UnauthorizedException('Actor de versión requerido');
+    let versionWorkspaceId: number | undefined;
+    if (authorization !== undefined) {
+      if (!authorization.startsWith('Bearer ')) throw new UnauthorizedException('Token requerido');
+      let auth: any;
+      try {
+        auth = await firstValueFrom(this.nats.send(NatsSubjects.AuthValidateToken,
+          { token: authorization.slice(7).trim() }).pipe(timeout(10000)));
+      } catch { throw new UnauthorizedException('No se pudo validar el token'); }
+      if (!auth?.valid) throw new UnauthorizedException('Token inválido');
+      usuarioId = Number(auth.payload?.sub);
+      versionWorkspaceId = Number(auth.payload?.workspaceId);
+      if (![usuarioId, versionWorkspaceId].every(v => Number.isSafeInteger(v) && Number(v) > 0))
+        throw new UnauthorizedException('Actor de versión incompleto');
+    }
     const recuperacionAlmacen = input.recuperacionAlmacen ? {
       ...input.recuperacionAlmacen, scope: await this.scopeRecuperacionAlmacen(input.recuperacionAlmacen.contexto, authorization),
     } : undefined;
@@ -838,6 +858,7 @@ export class DocumentosService {
         observacion: input.observacion ?? null,
         marcarComoActual: input.marcarComoActual !== false,
         usuarioId: usuarioId ?? null,
+        workspaceId: versionWorkspaceId,
       });
     } catch (error: any) {
       if ((recuperacionCompras || recuperacionAlmacen) && (['VERSION_CANDIDATO_CAMBIO', '40001', '40P01'].includes(error?.code)

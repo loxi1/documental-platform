@@ -12,12 +12,16 @@ describe('carga-segura.contract', () => {
       fileSizeBytes: 15_728_640,
       multipartTotalBytes: 16_777_216,
       timeoutMs: 55_000,
-      maxFields: 8,
-      maxParts: 10,
+      maxFields: 11,
+      maxParts: 13,
       maxIdempotencyKeyLength: 128,
     });
   });
 
+  it('admite exactamente los tres campos adicionales de recepción y ningún fence del cliente',()=>{
+    for(const k of ['guiaDocumentoId','recepcionIntencion','aperturaClave'])expect(SECURE_UPLOAD.allowedBodyFields.has(k)).toBe(true);
+    for(const k of ['fencingToken','actorOriginalId','nmContextoAlmacen'])expect(SECURE_UPLOAD.allowedBodyFields.has(k)).toBe(false);
+  });
   it('mantiene la lista exacta de MIME públicos', () => {
     expect([...SECURE_UPLOAD.allowedMimeTypes].sort()).toEqual(
       ['application/pdf', 'image/jpeg', 'image/png'].sort(),

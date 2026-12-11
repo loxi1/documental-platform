@@ -21,7 +21,7 @@ describe('G2 TEMP documental, storage/DB simulados',()=>{
          o.hashSha256!==row.hash_sha256||o.tamanoBytes!==9)throw Error('DESTINATION_IDENTITY_CONFLICT');
     }),
     deleteObject:jest.fn(async(o:any)=>{objects.delete(o.key);identities.delete(o.key);})};
-  docs={validarTemporalAntesDeReserva:jest.fn(async()=>undefined),materializarTemporalConExecutor:jest.fn(async()=>({documentoId:90,archivoId:91,confirmed:{documento:{id:90},tipoDocumental:'OC'}}))};v2={integrarTemporalConExecutor:jest.fn(async(_:any,c:any)=>c)};
+  docs={validarTemporalAntesDeReserva:jest.fn(async()=>undefined),materializarTemporalConExecutor:jest.fn(async()=>({documentoId:90,archivoId:91,confirmed:{documento:{id:90},tipoDocumental:'OC'}}))};v2={prepararFacturaOrdinariaNm:jest.fn(async()=>({reclamacionId:'11111111-1111-4111-a111-111111111111',grupoFacturaId:302,principalId:20,cargaOperacionId:50,fingerprint:'server'})),integrarTemporalConExecutor:jest.fn(async(_:any,c:any)=>c)};
   svc=new TmpService(repo,{get:()=> 'lab'} as any,storage,{} as any,{} as any,docs,v2);
  });
  it('A adjunta; B y C confirman concurrentemente con identidad original y una sola materialización',async()=>{
@@ -58,6 +58,25 @@ describe('G2 TEMP documental, storage/DB simulados',()=>{
   expect(docs.materializarTemporalConExecutor).toHaveBeenCalledTimes(1);
  });
  it.each(['OC','OS','FACTURA'])('%s usa fecha documental',async t=>{expect(await svc.documental(50,actor,input(t))).toEqual({documentoId:90,archivoId:91,tempId:50});expect(row.destino_storage_key).toBe('documentos/2026/01/BBTI/50__a.pdf');expect(v2.integrarTemporalConExecutor).toHaveBeenCalledTimes(1);expect(objects.has(row.storage_key)).toBe(false);});
+ it('ordinary invoice reserves server founder before naming/COPY and carries its exact stamp into confirmation',async()=>{
+  const events:string[]=[],stamp={reclamacionId:'11111111-1111-4111-a111-111111111111',grupoFacturaId:302,principalId:20,cargaOperacionId:50,fingerprint:'server'};
+  v2.prepararFacturaOrdinariaNm.mockImplementation(async()=>{events.push('group');return stamp;});
+  const archive={
+    acreditarDestino:jest.fn(async()=>false),
+    conExclusion:jest.fn(async(
+      _c:any,_row:any,_destination:string,
+      ejecutar:()=>Promise<any>
+    )=>ejecutar()),
+    confirmar:jest.fn(async()=>undefined),
+    prepararCompras:jest.fn(async(...args:any[])=>{events.push('name');expect(args[6]).toBe(stamp);return {destination:args[3],reserva:null,bloqueo:undefined};})};
+  const copy=storage.copyObject;storage.copyObject=jest.fn(async(o:any)=>{events.push('copy');return copy(o);});
+  svc=new TmpService(repo,{get:()=> 'lab'} as any,storage,{} as any,{} as any,docs,v2,archive as any);
+  await svc.documental(50,actor,input('FACTURA'));
+  expect(events).toEqual(['group','name','copy']);expect(row.metadata.facturaNm).toEqual(stamp);
+  expect(v2.integrarTemporalConExecutor.mock.calls[0][4]).toEqual(stamp);
+  await svc.documental(50,actor,input('FACTURA'));
+  expect(v2.prepararFacturaOrdinariaNm).toHaveBeenCalledTimes(1);expect(storage.copyObject).toHaveBeenCalledTimes(1);
+ });
  it.each([undefined,'2026-02-30','2026-13-01','2026-01-31T23:00:00Z'])('rechaza fecha %s antes de storage',async f=>{const x=input();x.metadata.fechaEmision=f as any;await expect(svc.documental(50,actor,x)).rejects.toThrow('DATE_INVALID');expect(repo.saveDocumentalMetadata).not.toHaveBeenCalled();});
  it('borrador sin archivoId simulado',async()=>{const r=await svc.documental(50,actor,input(),true);expect(r.borradorDocumental).toEqual(input());expect(r).not.toHaveProperty('archivoId');expect(storage.copyObject).not.toHaveBeenCalled();});
  it('rechaza vencimiento previo a reserva',async()=>{row.expira_en=new Date(0);await expect(svc.documental(50,actor,input())).rejects.toThrow('EXPIRED');expect(storage.copyObject).not.toHaveBeenCalled();});
@@ -118,6 +137,27 @@ describe('G2 TEMP documental, storage/DB simulados',()=>{
    const service=new TmpService(repo,{get:()=> 'lab'} as any,storage,nats as any,{} as any,docs,v2);
    await expect(service.procesarOcr(50,actor,'OS')).rejects.toThrow('STALE_RESULT_DISCARDED');
    expect(row.metadata.ocrCandidate.status).toBe('PROCESSING');
+ });
+
+ it('C06 sealed recovery reuses verified copy and normalized founder without new claim, group or COPY',async()=>{
+  const {createHash}=require('node:crypto');const raw:any={...input('FACTURA'),recepcion:{grupoFundadorId:309,reclamacionId:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',guias:[{grupoFacturaId:309,documentoId:828}]}};
+  const normalized={...raw,grupoFacturaId:309};const canonical=(v:any):any=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+  const fp=createHash('sha256').update(JSON.stringify(canonical(normalized))).digest('hex'),key='documentos/2026/01/BBTI/OC_003160_309__FACTURA_F001-1_20100246172.pdf';
+  v2.normalizarRecepcionNm=jest.fn((x:any)=>x);v2.prepararFacturaRecepcionNm=jest.fn();
+  row.content_type='application/pdf';
+  row.metadata={integration:{consumer:'COMPRAS_TEMP_DOCUMENTAL',identity:actor.idempotencyKey,completed:false},documentalFingerprint:fp,
+   destinoReservado:key,promocionIdentity:actor.idempotencyKey,borradorDocumental:normalized,
+   recepcionNm:{reclamacionId:raw.recepcion.reclamacionId,principalId:20,fingerprint:fp},archivadoReserva:{key,nmContrato:true,nmClase:'CUSTODIA_CONTABLE'}};
+  await storage.copyObject({destinationKey:key,operationIdentity:`tmp:50:${actor.idempotencyKey}`});storage.copyObject.mockClear();
+  repo.iniciarCopiaMaestraNm=jest.fn(async()=>false);
+  const archive:any={conConfirmacion:(f:any)=>f(),conExclusion:(_:any,__:any,___:any,f:any)=>f(),acreditarDestino:jest.fn(async()=>true),confirmar:jest.fn(async()=>{})};
+  svc=new TmpService(repo,{get:()=> 'lab'} as any,storage,{} as any,{} as any,docs,v2,archive);
+  await svc.documental(50,actor,raw);
+  expect(storage.copyObject).not.toHaveBeenCalled();expect(storage.verifyExistingObject).toHaveBeenCalled();
+  expect(v2.prepararFacturaRecepcionNm).not.toHaveBeenCalled();expect(v2.prepararFacturaOrdinariaNm).not.toHaveBeenCalled();
+  expect(docs.materializarTemporalConExecutor).toHaveBeenCalledTimes(1);
+  const changed={...raw,metadata:{...raw.metadata,numero:'different'}};
+  await expect(svc.documental(50,actor,changed)).rejects.toThrow('IDEMPOTENCY_CONFLICT');
  });
 
 });

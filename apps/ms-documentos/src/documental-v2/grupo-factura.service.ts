@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 
 import type {
   ActualizarGrupoFacturaInput,
@@ -25,6 +25,24 @@ export class GrupoFacturaService {
     private readonly pagos: GrupoFacturaDocumentoRepository = new GrupoFacturaDocumentoRepository(),
     private readonly documentos: DocumentoExistenteReadonlyRepository = new DocumentoExistenteReadonlyRepository(),
   ) {}
+
+  async abrirRecepcion(input: { principalId: number; aperturaClave: string; fingerprint: string }, actor: OrdenPagoActor): Promise<GrupoFacturaRow> {
+    validarActorOp(actor);
+    if (!Number.isSafeInteger(input.principalId) || input.principalId <= 0 ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.aperturaClave ?? '') ||
+      !/^[0-9a-f]{64}$/.test(input.fingerprint ?? '')) {
+      throw new BadRequestException('NM_APERTURA_INPUT_INVALIDO');
+    }
+    try { return await this.repository.abrirRecepcion(input, actor); }
+    catch (error) {
+      const e = error as { message?: string; code?: string };
+      if (e.message?.includes('NM_ACTOR_CONTEXTO_NO_AUTORIZADO')) throw new ForbiddenException('Contexto de recepción no autorizado');
+      if (['23514','23505','55P03','40001','40P01'].includes(e.code ?? '')) {
+        throw new ConflictException({ code: e.message?.match(/NM_[A-Z_]+/)?.[0] ?? 'NM_CONFLICTO_RECUPERABLE', message: 'No se pudo abrir la recepción; conserve su identidad para reintentar.' });
+      }
+      throw error;
+    }
+  }
 
   async obtenerResumenFinanciero(id: number, actor: OrdenPagoActor): Promise<ResumenFinancieroGrupo> {
     validarActorOp(actor);

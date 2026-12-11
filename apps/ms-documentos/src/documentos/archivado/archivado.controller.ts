@@ -1,5 +1,5 @@
 import { mimeArchivadoDesdeContenido, extensionArchivadoDesdeMime } from './archivado-nomenclatura';
-import { Controller, Get, Post, Param, ParseIntPipe, Headers, Query, Res } from '@nestjs/common';
+import { Controller, Get, Post, Param, ParseIntPipe, ParseUUIDPipe, Headers, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { ArchivadoRuntimeService } from './archivado-runtime.service';
 @Controller('documentos/archivado')
@@ -9,6 +9,11 @@ export class ArchivadoController {
   resumen(@Param('expedienteId',ParseIntPipe) id:number,@Headers('authorization') auth?:string){return this.archivado.resumen(id,auth);}
   @Post('expedientes/:expedienteId/regularizar')
   regularizar(@Param('expedienteId',ParseIntPipe) id:number,@Headers('authorization') auth?:string){return this.archivado.regularizar(id,auth);}
+  @Post('expedientes/:expedienteId/distribuciones/:distribucionId/procesar')
+  procesarDistribucion(@Param('expedienteId',ParseIntPipe) expedienteId:number,
+    @Param('distribucionId',ParseUUIDPipe) id:string,@Headers('authorization') auth?:string){
+    return this.archivado.procesarDistribucion(expedienteId,id,auth);
+  }
   @Get('preview/:archivoId')
   async preview(@Param('archivoId',ParseIntPipe) id:number,@Query('ticket') ticket:string,@Res() response:Response){
     const data=await this.archivado.leerPreview(id,ticket);

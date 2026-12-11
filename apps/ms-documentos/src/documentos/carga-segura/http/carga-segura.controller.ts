@@ -49,6 +49,9 @@ type CargaSeguraUploadedFiles = Partial<
 type CargaSeguraMultipartBody = Record<string, unknown>;
 
 const ALLOWED_BODY_FIELDS = new Set([
+  'guiaDocumentoId',
+  'recepcionIntencion',
+  'aperturaClave',
   'expedienteId',
   'documentoBaseId',
   'grupoFacturaId',
@@ -125,6 +128,9 @@ export class CargaSeguraController {
         body.grupoFacturaId,
         'grupoFacturaId',
       ),
+      guiaDocumentoId: parseNullablePositiveInteger(body.guiaDocumentoId, 'guiaDocumentoId'),
+      recepcionIntencion: body.recepcionIntencion as CargaSeguraCommand['recepcionIntencion'],
+      aperturaClave: parseNullableBodyText(body.aperturaClave, 'aperturaClave'),
       actorId: identity.actorId,
       idempotencyKey: identity.idempotencyKey,
       requestId: identity.requestId,

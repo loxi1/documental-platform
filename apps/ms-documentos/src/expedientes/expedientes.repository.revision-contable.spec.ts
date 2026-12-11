@@ -1103,3 +1103,15 @@ describe('Finanzas período obligatorio y observados', () => {
     expect(base).not.toContain('OR COALESCE(finanzas_pendiente.requiere_revision_finanzas, false)');
   });
 });
+
+
+describe('accounting NM collection preserves the economic root',()=>{
+ it('adds explicit derived NI with null membership ID and direct membership preference',async()=>{
+  sqlMock.mockClear();sqlMock.mockResolvedValue([]);
+  await new ExpedientesRepository().getRevisionContable({empresa:'BBTEC',anio:2026,mes:12});
+  const query=sqlMock.mock.calls[0][0].join('?');
+  expect(query).toContain('SELECT DISTINCT ON (x.documento_id)');expect(query).toContain('ORDER BY x.documento_id,x.id NULLS LAST');
+  expect(query).toContain("'DERIVADA_GUIA_NI',r.documento_origen_id");expect(query).toContain("ni.estado='confirmado'");expect(query).toContain('r.nm_principal_id=v2.documento_operativo_principal_id');
+  expect(query).not.toMatch(/SUM\s*\(\s*DISTINCT/i);
+ });
+});

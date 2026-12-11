@@ -64,7 +64,7 @@ export class CargaSeguraCompensation {
     // P3: nunca borrar físicamente desde una compensación que no puede
     // demostrar fencing vigente y exclusividad de la conexión reservada.
     // La ruta legacy permanece intacta hasta su migración explícita.
-    if (input.operacion.metadata?.r2RecoveryV1 != null) {
+    if (input.operacion.metadata?.r2RecoveryV1 != null || input.operacion.nmContextoAlmacen != null) {
       return 'P3_COMPENSATION_REQUIRES_FENCED_RECONCILIATION';
     }
 

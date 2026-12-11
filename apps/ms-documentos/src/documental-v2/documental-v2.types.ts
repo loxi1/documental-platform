@@ -106,6 +106,7 @@ export type ActualizarDocumentoOperativoPrincipalInput = {
 };
 
 export type GrupoFacturaRow = {
+  nmFase?: 'RESERVADA' | 'SIN_FACTURA' | 'CON_FACTURA' | null;
   id: number;
   documentoOperativoPrincipalId: number;
   facturaDocumentoId: number | null;

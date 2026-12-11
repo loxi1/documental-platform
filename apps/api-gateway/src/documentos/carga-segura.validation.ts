@@ -3,6 +3,9 @@ import { HttpException, HttpStatus } from '@nestjs/common';
 import { SECURE_UPLOAD } from './carga-segura.contract';
 
 export type SecureUploadValidatedBody = {
+  guiaDocumentoId?: number | null;
+  recepcionIntencion?: 'RECUPERAR_O_CREAR' | 'OTRA_RECEPCION';
+  aperturaClave?: string | null;
   expedienteId: number;
   documentoBaseId: number | null;
   grupoFacturaId: number | null;
@@ -126,7 +129,7 @@ function assertSafeMetadata(value: unknown, depth = 0): void {
   }
 
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (SECURE_UPLOAD.forbiddenMetadataKeys.has(key)) {
+    if (SECURE_UPLOAD.forbiddenMetadataKeys.has(key) || /^(?:nm(?:_|[A-Z]|$)|r2IdentityV2$|r2RecoveryV1$)/.test(key)) {
       invalid(`metadata contiene la clave no permitida: ${key}`);
     }
 
@@ -182,7 +185,15 @@ export function validateSecureUploadBody(
     }
   }
 
+  const nm = ['guiaDocumentoId','recepcionIntencion','aperturaClave'].some(k => body[k] != null && body[k] !== '');
+  const almacen = ['ALMACEN_LEGACY_UPLOAD_GUIA','ALMACEN_LEGACY_UPLOAD_NOTA_INGRESO'].includes(String(body.canalIngreso));
+  if (nm && !almacen) invalid('Los campos de recepción sólo aplican a Almacén');
+  if (body.recepcionIntencion != null && !['RECUPERAR_O_CREAR','OTRA_RECEPCION'].includes(String(body.recepcionIntencion))) invalid('Intención de recepción inválida');
+  const aperturaClave = parseOptionalString(body.aperturaClave,'aperturaClave');
+  if (aperturaClave && !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(aperturaClave)) invalid('aperturaClave inválida');
   return {
+    ...(nm ? { guiaDocumentoId:parseOptionalPositiveInteger(body.guiaDocumentoId,'guiaDocumentoId'),
+      recepcionIntencion:body.recepcionIntencion as 'RECUPERAR_O_CREAR' | 'OTRA_RECEPCION' | undefined,aperturaClave } : {}),
     expedienteId: parsePositiveInteger(body.expedienteId, 'expedienteId'),
     documentoBaseId: parseOptionalPositiveInteger(
       body.documentoBaseId,

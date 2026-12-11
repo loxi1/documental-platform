@@ -57,6 +57,73 @@ export class ArchivadoMaterializacionService {
    finally{const next=this.waiting.shift();if(next)next();else this.active--;}
   }
  }
+ /** NM holds physical exclusion through the short final commit, but never SQL BEGIN during I/O. */
+ async conMaestroNm<T>(f:any,ruta:string,clase:'MAESTRO_OC_OS'|'MAESTRO_RECEPCION',work:(plan:any)=>Promise<T>):Promise<T>{
+  if(this.config.get<string>('NODE_ENV')!=='production'&&[546,552,553].includes(Number(f.id)))throw new Error('ARCHIVADO_ARCHIVO_PROTEGIDO');
+  return this.conSesion(async()=>{
+   const session=this.session.getStore()!;
+   const cuenta=this.config.get<string>('R2_ACCOUNT_ID')||this.config.get<string>('CLOUDFLARE_ACCOUNT_ID');
+   if(!cuenta)throw new Error('ARCHIVADO_R2_CUENTA_NO_CONFIGURADA');
+   if(!f.nm_contrato||!f.storage_bucket||!f.storage_key||!Number.isSafeInteger(Number(f.bytes))||Number(f.bytes)<=0)
+     throw new Error('NM_MAESTRO_IDENTIDAD_INVALIDA');
+   const reservaId=identidad(['NM_MAESTRO',cuenta,f.storage_bucket,Number(f.id),Number(f.version),ruta]);
+   const origen={bucket:f.storage_bucket,key:f.storage_key};
+   const reserva={reservaId,empresa:f.empresa_codigo,clienteId:Number(f.cliente_destino_id),
+    expedienteId:f.expediente_id==null?null:Number(f.expediente_id),workspaceId:f.workspace_id==null?null:Number(f.workspace_id),
+    contexto:{origen:'NM_MAESTRO',modo:'NUEVO',archivoId:Number(f.id),documentoId:Number(f.documento_id),origenMaterializacion:origen},
+    regla:clase,anio:null,mes:null,nmContrato:true as const,nmClase:clase,cuenta,bucket:f.storage_bucket,key:ruta,
+    sha256:f.hash_sha256,bytes:Number(f.bytes),nasDestino:this.config.get<string>('R2_NAS_DESTINATION')||'SYNOLOGY_DEV',ruta,
+    actorId:f.creado_por==null?null:Number(f.creado_por)};
+   await transaccionReservaDurable(session,()=>new ArchivadoRepository(adapter(session)).reservar(reserva),()=>this.retenidas.add(session));
+   const keys=[...new Set([origen.key,ruta])].sort();
+   const locked=(index:number):Promise<T>=>index===keys.length?(async()=>{
+    const input={provider:'r2' as const,bucket:f.storage_bucket,sourceKey:origen.key,destinationKey:ruta,
+      hashSha256:f.hash_sha256,tamanoBytes:Number(f.bytes),operationIdentity:reservaId,contentType:f.documento_mime};
+    // A previous uncertain COPY can only be adopted by full immutable identity and byte proof.
+    const fresh=await transaccionReservaDurable(session,async()=>{
+      const rows=await session.unsafe(`UPDATE documentos.archivados_documentales SET actualizado_en=clock_timestamp(),
+        evidencia=evidencia||jsonb_build_array(jsonb_build_object('evento','NM_MATERIALIZACION_INICIADA','fecha',clock_timestamp()))
+        WHERE reserva_id=$1::uuid AND nm_contrato AND confirmado_en IS NULL
+          AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(evidencia) e WHERE e->>'evento'='NM_MATERIALIZACION_INICIADA') RETURNING id`,[reservaId]);
+      return rows.length===1;
+    },()=>this.retenidas.add(session));
+    if(!fresh)await this.storage.verifyExistingObject(input); // uncertain request: GET proof, never another COPY
+    else if((await this.storage.statObject({provider:'r2',bucket:f.storage_bucket,key:ruta})).exists)await this.storage.verifyExistingObject(input);
+    else await this.storage.copyObject(input);
+    await this.storage.verifyExistingObject(input);
+    return work({f,n:{rutaRelativa:ruta,regla:clase},reserva,origen});
+   })():conExclusionFisica(session,cuenta,f.storage_bucket,keys[index],()=>locked(index+1));
+   return this.storage.conSesionFisica(session,f.storage_bucket,keys,()=>locked(0));
+  });
+ }
+ async aplicarMaestroNm(tx:Tx,plan:any):Promise<void>{
+  const {f,n,reserva,origen}=plan;
+  if(!f.nm_contrato||!reserva.nmContrato)throw new Error('NM_MAESTRO_PLAN_INVALIDO');
+  await this.aplicarPunteros(tx,f,n,reserva,origen);
+ }
+ private async aplicarPunteros(tx:Tx,f:any,n:{rutaRelativa:string},reserva:{reservaId:string},origen:{bucket:string;key:string}):Promise<void>{
+     const rows=await tx.unsafe(`UPDATE documentos.documentos_archivos SET storage_key=$2,ruta_archivo=$2,
+       metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('archivadoReserva',$3::jsonb,'archivadoOrigenTecnico',$4::jsonb)
+       WHERE id=$1 AND documento_id=$5 AND version=$6 AND storage_bucket=$7 AND storage_key=$8
+         AND hash_sha256=$9 AND empresa_codigo=$10 AND cliente_destino_id=$11 RETURNING id`,
+       [f.id,n.rutaRelativa,JSON.stringify({reservaId:reserva.reservaId,key:n.rutaRelativa}),JSON.stringify(origen),f.documento_id,f.version,
+        f.storage_bucket,origen.key,f.hash_sha256,f.empresa_codigo,f.cliente_destino_id]);
+     if(rows.length!==1)throw new Error('ARCHIVADO_MATERIALIZACION_CAS_CONFLICT');
+     // Move only this file's mutable read pointers; retain original identity in durable audit/context.
+     await tx.unsafe(`UPDATE documentos.ocr_resultados SET metadata=coalesce(metadata,'{}'::jsonb)
+       ||jsonb_build_object('archivadoOrigenTecnico',$3::text)
+       ||CASE WHEN metadata->>'storageKey'=$3 THEN jsonb_build_object('storageKey',$2::text) ELSE '{}'::jsonb END
+       ||CASE WHEN metadata->>'storage_key'=$3 THEN jsonb_build_object('storage_key',$2::text) ELSE '{}'::jsonb END
+       WHERE archivo_id=$1 AND (metadata->>'storageKey'=$3 OR metadata->>'storage_key'=$3)`,[f.id,n.rutaRelativa,origen.key]);
+     await tx.unsafe(`UPDATE documentos.carga_operaciones SET
+       storage_key=CASE WHEN storage_key=$3 THEN $2 ELSE storage_key END,
+       destino_storage_key=CASE WHEN destino_storage_key=$3 THEN $2 ELSE destino_storage_key END,
+       metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('archivadoOrigenTecnico',$3::text)
+         ||CASE WHEN metadata->>'destinoReservado'=$3 THEN jsonb_build_object('destinoReservado',$2::text) ELSE '{}'::jsonb END
+       WHERE archivo_id=$1 AND storage_bucket=$4
+         AND (storage_key=$3 OR destino_storage_key=$3 OR metadata->>'destinoReservado'=$3)`,
+       [f.id,n.rutaRelativa,origen.key,f.storage_bucket]);
+ }
  async ejecutar(tx:Tx,f:any,n:{rutaRelativa:string;regla:string},periodo:{anio:number;mes:number},ordenPagoId?:number):Promise<void>{
   if(this.config.get<string>('NODE_ENV')!=='production'&&[546,552,553].includes(Number(f.id)))throw new Error('ARCHIVADO_ARCHIVO_PROTEGIDO');
   const contentType=f.documento_mime??f.metadata?.contentType;
@@ -89,27 +156,7 @@ export class ArchivadoMaterializacionService {
      else await this.storage.copyObject(input);
      // Re-read/verify even after PUT: a successful request alone is not content evidence.
      await this.storage.verifyExistingObject(input);
-     const rows=await tx.unsafe(`UPDATE documentos.documentos_archivos SET storage_key=$2,ruta_archivo=$2,
-       metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('archivadoReserva',$3::jsonb,'archivadoOrigenTecnico',$4::jsonb)
-       WHERE id=$1 AND documento_id=$5 AND version=$6 AND storage_bucket=$7 AND storage_key=$8
-         AND hash_sha256=$9 AND empresa_codigo=$10 AND cliente_destino_id=$11 RETURNING id`,
-       [f.id,n.rutaRelativa,JSON.stringify({reservaId,key:n.rutaRelativa}),JSON.stringify(origen),f.documento_id,f.version,
-        f.storage_bucket,origen.key,f.hash_sha256,f.empresa_codigo,f.cliente_destino_id]);
-     if(rows.length!==1)throw new Error('ARCHIVADO_MATERIALIZACION_CAS_CONFLICT');
-     // Move only this file's mutable read pointers; retain original identity in durable audit/context.
-     await tx.unsafe(`UPDATE documentos.ocr_resultados SET metadata=coalesce(metadata,'{}'::jsonb)
-       ||jsonb_build_object('archivadoOrigenTecnico',$3::text)
-       ||CASE WHEN metadata->>'storageKey'=$3 THEN jsonb_build_object('storageKey',$2::text) ELSE '{}'::jsonb END
-       ||CASE WHEN metadata->>'storage_key'=$3 THEN jsonb_build_object('storage_key',$2::text) ELSE '{}'::jsonb END
-       WHERE archivo_id=$1 AND (metadata->>'storageKey'=$3 OR metadata->>'storage_key'=$3)`,[f.id,n.rutaRelativa,origen.key]);
-     await tx.unsafe(`UPDATE documentos.carga_operaciones SET
-       storage_key=CASE WHEN storage_key=$3 THEN $2 ELSE storage_key END,
-       destino_storage_key=CASE WHEN destino_storage_key=$3 THEN $2 ELSE destino_storage_key END,
-       metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('archivadoOrigenTecnico',$3::text)
-         ||CASE WHEN metadata->>'destinoReservado'=$3 THEN jsonb_build_object('destinoReservado',$2::text) ELSE '{}'::jsonb END
-       WHERE archivo_id=$1 AND storage_bucket=$4
-         AND (storage_key=$3 OR destino_storage_key=$3 OR metadata->>'destinoReservado'=$3)`,
-       [f.id,n.rutaRelativa,origen.key,f.storage_bucket]);
+     await this.aplicarPunteros(tx,f,n,reserva,origen);
      await new ArchivadoRepository(adapter(tx)).confirmar(reservaId,Number(f.id),Number(f.documento_id),Number(f.version));
     }));
   }

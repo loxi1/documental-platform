@@ -61,6 +61,10 @@ export class GrupoFacturaDocumentoService {
     return this.repository.listarPorGrupoFactura(id);
   }
 
+  listarRelacionesGuiaNi(input: Parameters<GrupoFacturaDocumentoRepository['listarRelacionesGuiaNi']>[0]) {
+    return this.repository.listarRelacionesGuiaNi(input);
+  }
+
   async actualizar(input: ActualizarGrupoFacturaDocumentoInput): Promise<GrupoFacturaDocumentoRow> {
     const id = this.normalizeId(input.id, 'grupoFacturaDocumentoId');
     await this.buscarPorId(id);

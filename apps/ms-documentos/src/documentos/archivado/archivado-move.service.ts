@@ -1,5 +1,5 @@
 import { pruebaEliminacionCoherente } from './archivado-seguridad';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ArchivadoRepository, type ArchivadoRow, type LeaseArchivado } from './archivado.repository';
 
 export type PruebaContenido = { sha256: string; bytes: number };
@@ -7,6 +7,7 @@ export type PruebaContenido = { sha256: string; bytes: number };
 export type ContenidoArchivado = Pick<ArchivadoRow,
   'r2_cuenta'|'r2_bucket'|'r2_key'|'sha256'|'tamano_bytes'|'nas_destino'|'ruta_relativa'> & {
   reserva_id?: string; staging_relativa?: string | null;
+  nm_contrato?:boolean;nm_clase?:'CUSTODIA_CONTABLE'|'MAESTRO_OC_OS'|'MAESTRO_RECEPCION';
   origen?: 'EXPEDIENTES_IMPORTACION'; importacion_id?: string;
   solicitud_id?: string; empresa_codigo?: string;
 };
@@ -27,6 +28,7 @@ export interface ArchivadoNas {
   publicarSinReemplazo(row: ContenidoArchivado, source: AsyncIterable<Uint8Array>,
     renovarLease: () => Promise<void>, registrarStaging: (ruta: string) => Promise<void>): Promise<PruebaContenido>;
   verificar(row: ContenidoArchivado): Promise<PruebaContenido>;
+  leerContenido?(row:ContenidoArchivado):AsyncIterable<Uint8Array>;
 }
 /** Shared institutional staging/no-replace transfer and content verification. No DELETE. */
 export async function transferirContenidoNas(row:ContenidoArchivado,r2:Pick<ArchivadoR2,'leer'>,
@@ -83,6 +85,61 @@ export class ArchivadoMoveService {
     return this.disponibilidad.conExclusion
       ? this.disponibilidad.conExclusion(row, () => this.procesarReclamado(row))
       : this.procesarReclamado(row);
+  }
+
+  /** Exact NAS distribution through the institutional executor; never touches R2 or removes a master. */
+  async procesarDistribucionExacta(id:string,actorId:number,workspaceId:number):Promise<'DISTRIBUCION_VERIFICADA'|'DIRECTA_DISPONIBLE'|'DIRECTA_NO_DISPONIBLE'|'CONCILIACION_REQUERIDA'|'RETIRADA_NO_AUTORIZADA'>{
+    const inicial=await this.repo.leerDistribucionAutorizada(id,actorId,workspaceId);
+    if(!this.disponibilidad.conExclusion)throw new Error('NM_DISTRIBUCION_EXCLUSION_REQUERIDA');
+    return this.disponibilidad.conExclusion(inicial.origen,async()=>{
+      const {distribucion:d,origen}=await this.repo.leerDistribucionAutorizada(id,actorId,workspaceId);
+      if(d.modalidad==='DIRECTA')return d.deseada && origen.nas_estado==='VERIFICADO' ? 'DIRECTA_DISPONIBLE':'DIRECTA_NO_DISPONIBLE';
+      if(!d.deseada)return 'RETIRADA_NO_AUTORIZADA';
+      if(d.intento_abierto){
+        if(d.intento_operacion!=='PUBLICAR'||!await this.repo.quiescenciaDistribucion(id))return 'CONCILIACION_REQUERIDA';
+        const token=randomUUID();
+        const claimed=await this.repo.reclamarDistribucion({id,generacion:d.generacion,token,actorId},'CONCILIAR',new Date(Date.now()+120000));
+        const lease={id,generacion:claimed.generacion,token,actorId};
+        // Positive-only reconciliation: a missing or unreadable destination never authorizes another COPY.
+        const target:ContenidoArchivado={...origen,nm_contrato:false,nm_clase:'CUSTODIA_CONTABLE',ruta_relativa:d.ruta_relativa,
+          sha256:d.sha256,tamano_bytes:d.tamano_bytes,reserva_id:d.id,staging_relativa:null};
+        try{
+          const proof=await this.nas.verificar(target);
+          if(proof.sha256!==d.sha256||proof.bytes!==Number(d.tamano_bytes))throw new Error('NM_DISTRIBUCION_INTEGRIDAD');
+          const evidenciaSha256=createHash('sha256').update(JSON.stringify({id,proof,intento:d.intento_id,origen:'CONCILIACION_POSITIVA'})).digest('hex');
+          const audit=await this.repo.acreditarDistribucion(lease,workspaceId,{...proof,evidenciaSha256});
+          await this.repo.finalizarDistribucion(lease,audit);return 'DISTRIBUCION_VERIFICADA';
+        }catch(error){await this.repo.marcarDistribucionIncierta(lease,'NM_CONCILIACION_POSITIVA_PENDIENTE');throw error;}
+      }
+      if(origen.nas_estado!=='VERIFICADO'||!this.nas.leerContenido)throw new Error('NM_MAESTRO_NAS_NO_DISPONIBLE');
+      const token=randomUUID(),operacion=['VERIFICADO','INCIERTO'].includes(d.nas_estado)?'VERIFICAR':'PUBLICAR';
+      const claimed=await this.repo.reclamarDistribucion({id,generacion:d.generacion,token,actorId},operacion,new Date(Date.now()+120000));
+      const lease={id,generacion:claimed.generacion,token,actorId};
+      const intento=operacion==='PUBLICAR'?randomUUID():null;
+      const destino:ContenidoArchivado={...origen,nm_contrato:false,nm_clase:'CUSTODIA_CONTABLE',
+        ruta_relativa:d.ruta_relativa,sha256:d.sha256,tamano_bytes:d.tamano_bytes,
+        reserva_id:intento??d.id,staging_relativa:null};
+      try {
+        if(intento)await this.repo.iniciarDistribucion(lease,intento,null);
+        const renovar=()=>this.repo.renovarDistribucion(lease,new Date(Date.now()+120000));
+        await transferirContenidoNas(destino,{leer:async()=>this.nas.leerContenido!(origen)},this.nas,renovar,
+          async ruta=>{const esperada=d.ruta_relativa.slice(0,d.ruta_relativa.lastIndexOf('/'))+'/staging-'+intento;
+            if(ruta!==esperada)throw new Error('NM_STAGING_DISTRIBUCION_NO_COINCIDE');},operacion==='VERIFICAR');
+        // Await a new independent read even if the adapter already verified publication.
+        const proof=await this.nas.verificar(destino);
+        if(proof.sha256!==d.sha256||proof.bytes!==Number(d.tamano_bytes))throw new Error('NM_DISTRIBUCION_INTEGRIDAD');
+        if(intento)await this.repo.responderDistribucion(lease,intento,true,'OK');
+        await renovar();
+        const evidenciaSha256=createHash('sha256').update(JSON.stringify({id,destinoId:d.destino_id,ruta:d.ruta_relativa,proof,intento})).digest('hex');
+        const auditoria=await this.repo.acreditarDistribucion(lease,workspaceId,{...proof,evidenciaSha256});
+        await this.repo.finalizarDistribucion(lease,auditoria);
+        return 'DISTRIBUCION_VERIFICADA';
+      } catch(error){
+        // All adapter awaits/finally blocks have settled. Do not infer this from lease expiry or process absence.
+        if(intento)await this.repo.registrarEjecutorDistribucionDetenido(lease,workspaceId,intento);
+        await this.repo.marcarDistribucionIncierta(lease,'NM_DISTRIBUCION_REQUIERE_CONCILIACION');throw error;
+      }
+    });
   }
 
   private async limpiarOrigenMaterializacion(row:ArchivadoRow,lease:LeaseArchivado):Promise<void>{
@@ -155,6 +212,13 @@ export class ArchivadoMoveService {
           return 'ELIMINACION_INCIERTA';
         }
         throw new Error('ARCHIVADO_ORIGEN_AUSENTE_SIN_DELETE');
+      }
+      // The existing permanent accounting flag never authorizes a new master class.
+      // Do not clear a pending deletion attempt or invent COMPLETADO to expose NAS.
+      if(row.nm_contrato===true && ['MAESTRO_OC_OS','MAESTRO_RECEPCION'].includes(row.nm_clase??'')
+        && !intentoIniciado && !await this.repo.claseMaestraDeleteAutorizada(row,lease)){
+        await this.repo.suspenderMaestroSinDelete(row,lease);
+        return 'NAS_VERIFICADO_DELETE_DESHABILITADO';
       }
       if (!this.politica.eliminacionRealHabilitada) {
         await this.repo.liberar(lease,'ARCHIVADO_DELETE_DESHABILITADO',intentoIniciado);

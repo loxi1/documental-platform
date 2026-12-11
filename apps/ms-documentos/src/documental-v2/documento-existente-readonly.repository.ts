@@ -135,6 +135,7 @@ export class DocumentoExistenteReadonlyRepository {
 
   async listarFacturasCandidatas(input: {
     empresaCodigo: string;
+    principalRecepcionId?:number;
     texto?: string;
     pagina?: number;
     limite?: number;
@@ -162,16 +163,19 @@ export class DocumentoExistenteReadonlyRepository {
         d.monto_total,
         d.metadata,
         da.nombre_archivo,
-        CASE WHEN gf.id IS NULL THEN false ELSE true END AS ya_tiene_grupo_factura_v2
+        EXISTS(SELECT 1 FROM documentos.grupos_factura gf WHERE gf.factura_documento_id=d.id) AS ya_tiene_grupo_factura_v2
       FROM documentos.documentos d
       LEFT JOIN documentos.documentos_archivos da
         ON da.documento_id = d.id
        AND da.es_version_actual = true
-      LEFT JOIN documentos.grupos_factura gf
-        ON gf.factura_documento_id = d.id
       WHERE d.cliente_abreviatura = ${input.empresaCodigo}
         AND d.tipo_documental = 'FACTURA'
         AND d.estado = 'confirmado'
+        AND (${input.principalRecepcionId??null}::bigint IS NULL OR (
+          bbti_nm.nm_documento_en_principal(d.id,${input.principalRecepcionId??null}::bigint)
+          AND NOT EXISTS(SELECT 1 FROM documentos.grupos_factura activo WHERE activo.factura_documento_id=d.id AND activo.estado<>'anulado')
+          AND NOT EXISTS(SELECT 1 FROM bbti_nm.nm_reclamaciones_documentales q WHERE q.identidad=bbti_nm.nm_clave_fila(to_jsonb(d)) AND q.estado IN ('ACTIVA','CONSUMIDA'))
+        ))
         AND (
           ${texto ?? null}::text IS NULL
           OR d.numero ILIKE '%' || ${texto ?? ''} || '%'
@@ -195,6 +199,7 @@ export class DocumentoExistenteReadonlyRepository {
   async listarCandidatosGrupoFactura(input: {
     empresaCodigo: string;
     tiposDocumentales: string[];
+    principalOcOsId?: number;
     tipoDocumental?: string | null;
     texto?: string | null;
     pagina?: number;
@@ -224,22 +229,29 @@ export class DocumentoExistenteReadonlyRepository {
         d.monto_total,
         d.metadata,
         da.nombre_archivo,
-        CASE WHEN gfd.id IS NULL THEN false ELSE true END AS ya_asociado_grupo_v2
+        EXISTS(SELECT 1 FROM documentos.grupo_factura_documentos gfd WHERE gfd.documento_id=d.id AND gfd.estado='activo') AS ya_asociado_grupo_v2
       FROM documentos.documentos d
       LEFT JOIN documentos.documentos_archivos da
         ON da.documento_id = d.id
        AND da.es_version_actual = true
-      LEFT JOIN documentos.grupo_factura_documentos gfd
-        ON gfd.documento_id = d.id
-       AND gfd.estado = 'activo'
       WHERE d.cliente_abreviatura = ${input.empresaCodigo}
         AND d.tipo_documental IN ('GUIA_REMISION', 'NOTA_INGRESO', 'TRANSFERENCIA', 'DETRACCION')
         AND (${tipoFiltro}::text IS NULL OR d.tipo_documental = ${tipoFiltro}::text)
         AND d.estado <> 'anulado'
+        AND (${input.principalOcOsId ?? null}::bigint IS NULL OR d.tipo_documental<>'GUIA_REMISION' OR (
+          d.estado='confirmado' AND bbti_nm.nm_documento_en_principal(d.id,${input.principalOcOsId ?? null}::bigint)
+          AND NOT EXISTS(SELECT 1 FROM documentos.grupo_factura_documentos m
+            JOIN documentos.grupos_factura g ON g.id=m.grupo_factura_id
+            WHERE m.documento_id=d.id AND m.estado='activo' AND g.estado<>'anulado'
+              AND (m.tipo_relacion<>'adjunto_guia' OR g.origen_obligacion<>'FACTURA'
+                OR g.documento_operativo_principal_id<>${input.principalOcOsId ?? null}::bigint))
+        ))
         AND NOT (
           d.tipo_documental = 'TRANSFERENCIA'
           AND d.estado = 'observado'
-          AND gfd.tipo_relacion IN ('adjunto_transferencia', 'adjunto_pago', 'sustento_pago')
+          AND EXISTS(SELECT 1 FROM documentos.grupo_factura_documentos pago
+            WHERE pago.documento_id=d.id AND pago.estado='activo'
+              AND pago.tipo_relacion IN ('adjunto_transferencia', 'adjunto_pago', 'sustento_pago'))
         )
         AND (
           ${texto ?? null}::text IS NULL

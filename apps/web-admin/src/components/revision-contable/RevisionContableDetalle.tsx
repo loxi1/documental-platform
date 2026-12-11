@@ -1,5 +1,7 @@
 "use client";
 
+import { seleccionarFacturaContable } from "@/lib/contabilidad-factura-seleccion";
+
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
@@ -438,7 +440,8 @@ export function RevisionContableDetalle({
     () => documentos.filter((documento) => !isPrincipal(documento)),
     [documentos],
   );
-  const facturaAncla = useMemo(() => getFacturaAncla(documentos), [documentos]);
+  const facturaAncla = useMemo(() => seleccionarFacturaContable(documentos,facturaDocumentoId,
+    d=>pickDocumento(d,['documentoId','documento_id','id']),documentoTipo,d=>pickDocumento(d,['estado','documento_estado'])), [documentos,facturaDocumentoId]);
   const backHref = buildBackHref(anio, mes);
   const periodo = useMemo(() => {
     const fechaFactura = facturaAncla
@@ -477,6 +480,14 @@ export function RevisionContableDetalle({
       </main>
     );
   }
+
+  const tieneFacturaConfirmada=documentos.some(d=>documentoTipo(d).toUpperCase()==='FACTURA'&&String(pickDocumento(d,['estado','documento_estado'])).toLowerCase()==='confirmado');
+  if(!tieneFacturaConfirmada||Boolean(facturaDocumentoId)&&!facturaAncla)return (
+    <main className="space-y-4">
+      <Button asChild variant="outline"><Link href={backHref}>Volver</Link></Button>
+      <Card><CardContent className="p-6 text-sm">No hay una factura confirmada disponible para esta revisión contable.</CardContent></Card>
+    </main>
+  );
 
   return (
     <main className="space-y-4">

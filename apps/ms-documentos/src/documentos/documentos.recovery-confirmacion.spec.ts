@@ -76,7 +76,7 @@ function fixture(options: { confirmed?: boolean; extra?: boolean; mismatch?: str
     { execute: async () => ({ contenedorOperativo: { id: 1 } }) } as any,
     { execute: async () => ({ documentoOperativoPrincipal: { id: 2 } }) } as any,
     group as any,
-    {} as any,
+    {} as any, {} as any,
   );
   return { repo, usecase, queries, state: () => state };
 }

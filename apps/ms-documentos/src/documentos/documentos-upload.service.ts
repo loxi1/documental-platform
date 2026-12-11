@@ -1,3 +1,5 @@
+import { extensionArchivadoDesdeMime } from './archivado/archivado-nomenclatura';
+import { exigirAdmisionEconomica, exigirAdmisionDocumentoFinanciero } from '../documental-v2/finanzas/admision-economica';
 import { conExclusionFisica, protegerReservaConfirmadaFisica } from './archivado/archivado-exclusion';
 import { PeriodoDocumentalR2Repository } from './periodo-documental-r2.repository';
 import { resolverIdentidadVersionDocumental, type VersionDocumentalActor } from './carga-segura/http/carga-segura-http.validation';
@@ -124,6 +126,7 @@ export class DocumentosUploadService {
     const documentoIdPayload = toOptionalNumber(body.documentoId);
     const documentoBaseId = toOptionalPositiveInteger(body.documentoBaseId, 'documentoBaseId');
     const grupoFacturaId = toOptionalPositiveInteger(body.grupoFacturaId, 'grupoFacturaId');
+    await exigirAdmisionEconomica(sql,{grupoFacturaId,tipoDocumental:tipoEsperado,tipoRelacion:tipoRelacionSugerida});
     if (grupoFacturaId !== null) {
       await this.validarGrupoFacturaContextual({ expedienteId, documentoBaseId, grupoFacturaId });
     }
@@ -280,11 +283,12 @@ export class DocumentosUploadService {
         id: number;
         cliente_abreviatura: string | null;
         tipo_documental: string;
+        nm_contrato: boolean;
       }>
     >`
       SELECT
         d.id,
-        d.cliente_abreviatura, d.tipo_documental
+        d.cliente_abreviatura, d.tipo_documental, d.nm_contrato
       FROM documentos.documentos d
       WHERE d.id = ${documentoId}::bigint
       LIMIT 1
@@ -312,14 +316,23 @@ export class DocumentosUploadService {
     const bucket = this.resolveBucket();
 
     const tipoPersistido = documentoDestino.tipo_documental;
-    const periodo = ['FACTURA', 'GUIA_REMISION'].includes(tipoPersistido)
+    if(tipoPersistido==='NOTA_INGRESO')throw new ConflictException('NM_NI_SIN_VERSIONES');
+    await exigirAdmisionDocumentoFinanciero(sql,documentoId,tipoPersistido);
+    const guiaMaestraNm=tipoPersistido==='GUIA_REMISION'&&documentoDestino.nm_contrato===true;
+    if(guiaMaestraNm){
+      if(extensionArchivadoDesdeMime(contentType)==='SIN_REGLA')throw new BadRequestException('NM_VERSION_FORMATO_NO_ADMITIDO');
+      const maestro=await this.periodoR2.verificarMaestroGuiaNm(identity,documentoId);
+      for(const [key,expected] of Object.entries({expedienteId:maestro.expedienteId,documentoBaseId:maestro.documentoBaseId}))
+        if(input[key]!==undefined&&Number(input[key])!==expected)throw new ForbiddenException('NM_VERSION_CONTEXTO_INCOMPATIBLE');
+    }
+    const periodo = !guiaMaestraNm&&['FACTURA', 'GUIA_REMISION'].includes(tipoPersistido)
       ? await this.periodoR2.resolverParaVersion(identity, documentoId, tipoPersistido)
       : null;
     const now = periodo?.fecha ?? new Date();
     const year = String(now.getUTCFullYear());
     const month = String(now.getUTCMonth() + 1).padStart(2, '0');
     const storageKey =
-      `documentos/${year}/${month}/${empresaDocumento}/` +
+      (guiaMaestraNm ? `documentos/RECEPCIONES/${empresaDocumento}/` : `documentos/${year}/${month}/${empresaDocumento}/`) +
       `${randomUUID()}__${originalName}`;
 
     await this.subirAR2({
@@ -415,6 +428,7 @@ export class DocumentosUploadService {
     const documentoIdPayload = toOptionalNumber(body.documentoId);
     const documentoBaseId = toOptionalPositiveInteger(body.documentoBaseId, 'documentoBaseId');
     const grupoFacturaId = toOptionalPositiveInteger(body.grupoFacturaId, 'grupoFacturaId');
+    await exigirAdmisionEconomica(sql,{grupoFacturaId,tipoDocumental:tipoEsperado,tipoRelacion:tipoRelacionSugerida});
     if (grupoFacturaId !== null) {
       await this.validarGrupoFacturaContextual({ expedienteId, documentoBaseId, grupoFacturaId });
     }

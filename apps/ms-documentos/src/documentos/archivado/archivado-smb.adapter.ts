@@ -23,12 +23,19 @@ export class ArchivadoSmbAdapter implements ArchivadoNas {
   }
   private ruta(row: ContenidoArchivado): string {
     const csv=/^documentos\/((?!0000)\d{4})\/(0[1-9]|1[0-2])\/([A-Z0-9_-]{1,20})\/CENTROS_COSTO\/CENTROS_COSTO_\1\2(0[1-9]|[12]\d|3[01])_\d{9}\.csv$/.exec(row.ruta_relativa);
+    // Master admission is bound to persisted class/provenance, never inferred from a client path.
+    const master=/^documentos\/(OC_OS|RECEPCIONES)\/([A-Z0-9]+(?:[-_][A-Z0-9]+)*)\/(.+)$/.exec(row.ruta_relativa);
+    const principal=/^(OC|OS)_[0-9]{1,30}(?:__V(?:[2-9]|[1-9][0-9]+))?\.(pdf|png|jpg)$/;
+    const recepcion=/^(OC|OS)_[0-9]{1,30}_[1-9][0-9]*__(?:GUIA_[A-Z0-9]+(?:[-_][A-Z0-9]+)*-[0-9]{1,30}_[0-9]{11}(?:__V(?:[2-9]|[1-9][0-9]+))?|NOTA_INGRESO_[0-9]{1,30})\.(pdf|png|jpg)$/;
+    const masterValida=!!master && row.nm_contrato===true && master[2]===row.empresa_codigo
+      && (master[1]==='OC_OS' && row.nm_clase==='MAESTRO_OC_OS' && principal.test(master[3])
+        || master[1]==='RECEPCIONES' && row.nm_clase==='MAESTRO_RECEPCION' && recepcion.test(master[3]));
     const rutaValida=row.origen==='EXPEDIENTES_IMPORTACION'
       ?!!csv&&csv[3]===row.empresa_codigo&&/^[1-9]\d*$/.test(row.importacion_id??'')
         &&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(row.solicitud_id??'')
         &&Number.isFinite(Date.parse(`${csv[1]}-${csv[2]}-${csv[4]}T00:00:00Z`))
         &&new Date(`${csv[1]}-${csv[2]}-${csv[4]}T00:00:00Z`).toISOString().slice(0,10)===`${csv[1]}-${csv[2]}-${csv[4]}`
-      :/^documentos\/\d{4}\/(0[1-9]|1[0-2])\/[A-Z0-9]+(?:[-_][A-Z0-9]+)*\/[A-Z0-9_,-]+\.(pdf|png|jpg)$/.test(row.ruta_relativa);
+      :row.nm_contrato===true && row.nm_clase!=='CUSTODIA_CONTABLE' ? masterValida :/^documentos\/\d{4}\/(0[1-9]|1[0-2])\/[A-Z0-9]+(?:[-_][A-Z0-9]+)*\/[A-Z0-9_,-]+\.(pdf|png|jpg)$/.test(row.ruta_relativa);
     if (row.nas_destino !== this.config.destino
       || !rutaValida
       || row.ruta_relativa.length > 220) throw new Error('ARCHIVADO_SMB_RUTA_INVALIDA');
@@ -67,6 +74,17 @@ export class ArchivadoSmbAdapter implements ArchivadoNas {
       return await readFile(target);
     } finally {await rm(dir,{recursive:true,force:true});}
   }
+  /** Same authorized path validator and SMB reader; streams verified spool without buffering the PDF. */
+  async *leerContenido(row: ContenidoArchivado): AsyncGenerator<Uint8Array> {
+    const remote=this.ruta(row),dir=await mkdtemp(join(tmpdir(),'bbti-archive-source-'));
+    try {
+      const file=join(dir,'source.bin');await this.comando(`get ${remote} ${file}`);
+      const p=await this.hash(file);
+      if(p.bytes!==Number(row.tamano_bytes)||p.sha256!==row.sha256)throw new Error('ARCHIVADO_NAS_INTEGRIDAD');
+      for await(const bytes of createReadStream(file))yield bytes;
+    } finally {await rm(dir,{recursive:true,force:true});}
+  }
+
   async verificar(row: ContenidoArchivado): Promise<PruebaContenido> {
     const remote=this.ruta(row),dir=await mkdtemp(join(tmpdir(),'bbti-archive-read-'));
     try {const target=join(dir,'read.bin');await this.comando(`get ${remote} ${target}`);

@@ -61,6 +61,7 @@ describe('DocumentalV2Controller', () => {
   };
 
   const asociarDocumentoGrupoFacturaV2UseCase = {
+    vincularGuiaExistente: jest.fn(),
     execute: jest.fn(),
     listarDocumentosCandidatos: jest.fn(),
   };
@@ -368,7 +369,7 @@ describe('DocumentalV2Controller', () => {
       idempotente: false,
       workspaceDebeRefrescar: true,
     };
-    asociarDocumentoGrupoFacturaV2UseCase.execute.mockResolvedValue(esperado);
+    asociarDocumentoGrupoFacturaV2UseCase.vincularGuiaExistente.mockResolvedValue(esperado);
 
     await expect(
       controller.asociarDocumentoGrupoFactura(
@@ -383,7 +384,7 @@ describe('DocumentalV2Controller', () => {
       ),
     ).resolves.toBe(esperado);
 
-    expect(asociarDocumentoGrupoFacturaV2UseCase.execute).toHaveBeenCalledWith({
+    expect(asociarDocumentoGrupoFacturaV2UseCase.vincularGuiaExistente).toHaveBeenCalledWith({
       grupoFacturaId: 2,
       documentoId: 910007,
       tipoRelacion: 'adjunto_guia',

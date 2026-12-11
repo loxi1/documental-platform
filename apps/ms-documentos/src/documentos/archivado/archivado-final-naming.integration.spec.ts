@@ -28,7 +28,7 @@ describe('Escritores efectivos con nomenclatura final aprobada',()=>{
   for(const tipo of ['TRANSFERENCIA','DETRACCION']){
    const h=fixture(tipo,parent);const clave=buildClaveDocumental('BBTEC','TRANSFERENCIA',{banco:'BBVA',numeroOperacion:'00114460'});
    await h.confirm();expect(h.events).toEqual(['materializar','commit','nas']);
-   expect(h.material.ejecutar.mock.calls[0][2]).toMatchObject({rutaRelativa:`documentos/2026/${parent==='OP'?'10':'09'}/BBTEC/${parent}_000180__${tipo}_BBVA_00114460.pdf`});
+   expect(h.material.ejecutar.mock.calls[0][2]).toMatchObject({rutaRelativa:`documentos/2026/${parent==='OP'?'10':'09'}/BBTEC/${parent}_000180${parent==='OP'?'':'_157'}__${tipo}_BBVA_00114460.pdf`});
    expect(buildClaveDocumental('BBTEC','TRANSFERENCIA',h.f.documento_metadata.ocr.metadata)).toBe(clave);
   }
  });
@@ -63,7 +63,7 @@ describe('Escritores efectivos con nomenclatura final aprobada',()=>{
  it.each(['OC','OS','OP'] as const)('sustento%s admite operación bancaria validada con coma y preserva clave institucional',async parent=>{
   for(const tipo of ['TRANSFERENCIA','DETRACCION']){
    const h=fixture(tipo,parent);h.f.documento_metadata.ocr.metadata.numeroOperacion='2,453-0';h.f.numero='NOT_THE_OPERATION';await h.confirm();
-   expect(h.material.ejecutar.mock.calls[0][2]).toMatchObject({rutaRelativa:`documentos/2026/${parent==='OP'?'10':'09'}/BBTEC/${parent}_000180__${tipo}_BBVA_2,453-0.pdf`});
+   expect(h.material.ejecutar.mock.calls[0][2]).toMatchObject({rutaRelativa:`documentos/2026/${parent==='OP'?'10':'09'}/BBTEC/${parent}_000180${parent==='OP'?'':'_157'}__${tipo}_BBVA_2,453-0.pdf`});
    expect(buildClaveDocumental('BBTEC','TRANSFERENCIA',h.f.documento_metadata.ocr.metadata)).toBe('BBTEC|TRANSFERENCIA|BBVA|2,453-0');
   }
  });

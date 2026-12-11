@@ -1,3 +1,4 @@
+import { ArchivadoPostcommit } from './archivado/archivado-postcommit';
 jest.mock('@documental/database', () => ({ sql: { begin: jest.fn() } }));
 jest.mock('@documental/shared', () => ({ NatsSubjects: { AuthValidateToken: 'auth.validate' } }));
 import { sql } from '@documental/database';
@@ -70,10 +71,53 @@ describe('Versionado de recuperación transaccional', () => {
   });
   it('service usa scope del token y traduce conflicto a 409', async () => {
     const repo = { agregarArchivoComoVersion: jest.fn().mockRejectedValue({ code: 'VERSION_CANDIDATO_CAMBIO' }) };
-    const nats = { send: jest.fn().mockReturnValue(of({ valid: true, payload: { workspaceId: 7, clienteDestinoId: 8, empresa: 'TEST' } })) };
-    const service = new DocumentosService(repo as any, {} as any, {} as any, nats as any, {} as any);
+    const nats = { send: jest.fn().mockReturnValue(of({ valid: true, payload: { sub: 12, workspaceId: 7, clienteDestinoId: 8, empresa: 'TEST' } })) };
+    const service = new DocumentosService(repo as any, {} as any, {} as any, nats as any, {} as any, {} as any);
     await expect(service.agregarArchivoComoVersion(99, 11, { recuperacionCompras }, undefined, 'Bearer test'))
       .rejects.toMatchObject({ status: 409 });
     expect(repo.agregarArchivoComoVersion).toHaveBeenCalledWith(expect.objectContaining({ recuperacionCompras }));
   });
+  it('versión ordinaria propaga actor y workspace del JWT aunque el controller no pase usuarioId', async () => {
+    const repo = { agregarArchivoComoVersion: jest.fn().mockResolvedValue({ok:true}) };
+    const nats = { send: jest.fn().mockReturnValue(of({valid:true,payload:{sub:12,workspaceId:7}})) };
+    const service = new DocumentosService(repo as any, {} as any, {} as any, nats as any, {} as any, {} as any);
+    await service.agregarArchivoComoVersion(99,11,{},undefined,'Bearer test');
+    expect(repo.agregarArchivoComoVersion).toHaveBeenCalledWith(expect.objectContaining({usuarioId:12,workspaceId:7}));
+  });
+  it.each([{valid:false},{valid:true,payload:{workspaceId:7}},{valid:true,payload:{sub:12}}])(
+    'no confirma una versión con identidad autenticada incompleta: %j', async auth => {
+      const repo={agregarArchivoComoVersion:jest.fn()};
+      const service=new DocumentosService(repo as any,{} as any,{} as any,{send:()=>of(auth)} as any,{} as any,{} as any);
+      await expect(service.agregarArchivoComoVersion(99,11,{},undefined,'Bearer test')).rejects.toMatchObject({status:401});
+      expect(repo.agregarArchivoComoVersion).not.toHaveBeenCalled();
+    });
+
+  it('writer de versión propaga el actor efectivo al planificador final, no al cargador',async()=>{
+    setup();const hook=jest.fn().mockResolvedValue(undefined);
+    const repo=new DocumentosRepository({registrarDocumentoConfirmado:hook} as any);
+    await repo.agregarArchivoComoVersion({...params,usuarioId:12,workspaceId:7});
+    expect(hook).toHaveBeenCalledWith(expect.anything(),99,12,'VERSION_ACEPTADA',11,7);
+  });
+  it('frontera HTTP no permite confirmar sin actor efectivo',async()=>{
+    const repo={agregarArchivoComoVersion:jest.fn()};
+    const service=new DocumentosService(repo as any,{} as any,{} as any,{} as any,{} as any,{} as any);
+    await expect(service.agregarArchivoComoVersion(99,11)).rejects.toMatchObject({status:401});
+    expect(repo.agregarArchivoComoVersion).not.toHaveBeenCalled();
+  });
+
+  it('does not acknowledge a version before COMMIT; physical P3/P5 completion cannot hold its response',async()=>{
+    const {tx}=setup();let allowCommit!:()=>void,allowPhysical!:()=>void;
+    let committed=false,responded=false,physicalDone=false;
+    const commitGate=new Promise<void>(r=>{allowCommit=r});
+    const physicalGate=new Promise<void>(r=>{allowPhysical=r});
+    const post=new ArchivadoPostcommit();const physical=jest.fn(async()=>{expect(committed).toBe(true);await physicalGate;physicalDone=true});post.conectar(physical);
+    (sql.begin as jest.Mock).mockImplementation(async(...args:any[])=>{const value=await args.at(-1)(tx);await commitGate;committed=true;return value});
+    const bridge={conConfirmacion:(w:()=>Promise<any>)=>post.ejecutar(w),registrarDocumentoConfirmado:async()=>{post.registrar(99,11,{actorId:12,workspaceId:7})}};
+    const pending=new DocumentosRepository(bridge as any).agregarArchivoComoVersion({...params,usuarioId:12,workspaceId:7}).then(v=>{responded=true;return v});
+    for(let n=0;n<30;n++)await Promise.resolve();
+    expect(responded).toBe(false);expect(physical).not.toHaveBeenCalled();
+    allowCommit();expect((await pending).archivoId).toBe(11);expect(physicalDone).toBe(false);
+    allowPhysical();await physicalGate;await Promise.resolve();expect(physicalDone).toBe(true);
+  });
+
 });

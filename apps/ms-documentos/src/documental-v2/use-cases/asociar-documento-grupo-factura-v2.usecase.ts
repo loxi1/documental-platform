@@ -1,3 +1,7 @@
+import { ArchivadoDocumentalService } from '../../documentos/archivado/archivado-documental.service';
+import { ejecutarConfirmacion } from '../../documentos/archivado/archivado-postcommit';
+import { sql } from '@documental/database';
+import { exigirAdmisionEconomica, requiereAdmisionEconomica } from '../finanzas/admision-economica';
 import {
   ConflictException,
   ForbiddenException,
@@ -149,6 +153,7 @@ export class AsociarDocumentoGrupoFacturaV2UseCase {
     private readonly auditoria: AuditoriaOperativaV2Repository,
     @Optional()
     private readonly evaluarCorrespondencia?: EvaluarCorrespondenciaPagoFacturaUseCase,
+    @Optional() private readonly archivado?:ArchivadoDocumentalService,
   ) {}
 
   async listarDocumentosCandidatos(input: {
@@ -176,6 +181,8 @@ export class AsociarDocumentoGrupoFacturaV2UseCase {
     const candidatos = await this.documentos.listarCandidatosGrupoFactura({
       empresaCodigo: contexto.contenedor.empresaCodigo,
       tiposDocumentales: TIPOS_DOCUMENTALES_PERMITIDOS,
+      ...(contexto.grupo.origenObligacion==='FACTURA' && ['OC','OS'].includes(contexto.principal.tipoPrincipal)
+        ? {principalOcOsId:Number(contexto.principal.id)} : {}),
       tipoDocumental,
       texto: input.texto ?? null,
       pagina: input.pagina ?? undefined,
@@ -197,6 +204,22 @@ export class AsociarDocumentoGrupoFacturaV2UseCase {
     }));
   }
 
+  /** External linking reuses a confirmed Guide; initial confirmation keeps its existing coordinator. */
+  async vincularGuiaExistente(input: AsociarDocumentoGrupoFacturaV2Input, executor?: SqlExecutor) {
+    const grupoId=normalizarId(input.grupoFacturaId,'grupoFacturaId');
+    const documentoId=normalizarId(input.documentoId,'documentoId');
+    const contexto=await this.obtenerContextoGrupo(grupoId,input.usuario,executor);
+    const documento=await this.documentos.buscarPorId(documentoId,executor);
+    if(!documento)throw new NotFoundException(crearError('Documento no encontrado','DOCUMENTO_NO_ENCONTRADO'));
+    this.validarDocumentoAutorizado(documento,contexto.contenedor);
+    if(input.tipoRelacion!=='adjunto_guia' || documento.tipoDocumental!=='GUIA_REMISION'
+      || documento.estado!=='confirmado' || contexto.grupo.origenObligacion!=='FACTURA'
+      || !['OC','OS'].includes(contexto.principal.tipoPrincipal)
+      || !await this.grupoFacturaDocumentos.guiaCompartible(documentoId,Number(contexto.principal.id),executor))
+      throw new ConflictException(crearError('La Guía no es elegible para este principal','GUIA_NO_ELEGIBLE_EN_PRINCIPAL'));
+    return this.execute(input,executor);
+  }
+
   async execute(
     input: AsociarDocumentoGrupoFacturaV2Input,
     executor?: SqlExecutor,
@@ -204,6 +227,7 @@ export class AsociarDocumentoGrupoFacturaV2UseCase {
     const grupoFacturaId = normalizarId(input.grupoFacturaId, 'grupoFacturaId');
     const documentoId = normalizarId(input.documentoId, 'documentoId');
     const tipoRelacion = normalizarTexto(input.tipoRelacion);
+    if(!executor&&(this.archivado||requiereAdmisionEconomica(null,tipoRelacion)))return ejecutarConfirmacion(this.archivado,()=>sql.begin(tx=>this.execute(input,tx)));
 
     const contexto = await this.obtenerContextoGrupo(grupoFacturaId, input.usuario, executor);
     this.validarTipoRelacionPermitido(
@@ -222,8 +246,15 @@ export class AsociarDocumentoGrupoFacturaV2UseCase {
 
     const esObservacionOp = contexto.grupo.origenObligacion === 'ORDEN_PAGO' &&
       tipoRelacion === 'adjunto_transferencia' && input.decisionCorrespondencia?.accion === 'OBSERVAR';
-    const existenteActivoDocumento = await this.grupoFacturaDocumentos.buscarActivoPorDocumentoId(documentoId, executor);
-    if (existenteActivoDocumento) {
+    const guiaNm = tipoRelacion === 'adjunto_guia' && documento.tipoDocumental === 'GUIA_REMISION' &&
+      contexto.grupo.origenObligacion === 'FACTURA' && ['OC','OS'].includes(contexto.principal.tipoPrincipal);
+    const existenteEnGrupo = guiaNm ? await this.grupoFacturaDocumentos.buscarActivoPorGrupoDocumentoRelacion({
+      grupoFacturaId, documentoId, tipoRelacion,
+    }, executor) : null;
+    const existenteActivoDocumento = existenteEnGrupo ?? await this.grupoFacturaDocumentos.buscarActivoPorDocumentoId(documentoId, executor);
+    const compartible = guiaNm && !!existenteActivoDocumento && Number(existenteActivoDocumento.grupoFacturaId) !== grupoFacturaId &&
+      await this.grupoFacturaDocumentos.guiaCompartible(documentoId, Number(contexto.principal.id), executor);
+    if (existenteActivoDocumento && !compartible) {
       if (esObservacionOp) {
         throw new ConflictException(crearError('El sustento ya tiene una asociación financiera activa', 'PAGO_YA_CONFIRMADO'));
       }
@@ -231,6 +262,7 @@ export class AsociarDocumentoGrupoFacturaV2UseCase {
       const mismaRelacion = existenteActivoDocumento.tipoRelacion === tipoRelacion;
 
       if (mismoGrupo && mismaRelacion) {
+        if(executor)await this.archivado?.planificarGrupoConfirmadoNm(executor,grupoFacturaId,Number(input.usuario?.id),input.usuario?.workspaceId??undefined);
         return {
           documentoGrupoFactura: this.enriquecerVista(existenteActivoDocumento, documento),
           idempotente: true,
@@ -264,6 +296,7 @@ export class AsociarDocumentoGrupoFacturaV2UseCase {
       );
     }
 
+    await exigirAdmisionEconomica(executor??sql,{grupoFacturaId,tipoRelacion:input.tipoRelacion});
     this.validarCompatibilidadDocumentoRelacion(
       documento,
       tipoRelacion,
@@ -494,11 +527,9 @@ export class AsociarDocumentoGrupoFacturaV2UseCase {
     } catch (error: any) {
       if (error?.code !== '23505') throw error;
 
-      const recuperado =
-        await this.grupoFacturaDocumentos.buscarActivoPorDocumentoId(
-          documentoId,
-          executor,
-        );
+      const recuperado = guiaNm
+        ? await this.grupoFacturaDocumentos.buscarActivoPorGrupoDocumentoRelacion({ grupoFacturaId, documentoId, tipoRelacion }, executor)
+        : await this.grupoFacturaDocumentos.buscarActivoPorDocumentoId(documentoId, executor);
 
       if (
         recuperado &&
@@ -572,6 +603,7 @@ export class AsociarDocumentoGrupoFacturaV2UseCase {
       }, executor);
     }
 
+    if(executor)await this.archivado?.planificarGrupoConfirmadoNm(executor,grupoFacturaId,Number(input.usuario?.id),input.usuario?.workspaceId??undefined);
     return {
       documentoGrupoFactura: this.enriquecerVista(creado, documento),
       idempotente: false,
@@ -655,7 +687,9 @@ export class AsociarDocumentoGrupoFacturaV2UseCase {
     }
 
     if (grupo.origenObligacion === 'FACTURA') {
-      if (grupo.facturaDocumentoId == null) {
+      if (grupo.facturaDocumentoId == null && !(
+        ['OC','OS'].includes(principal.tipoPrincipal) && ['RESERVADA','SIN_FACTURA'].includes(grupo.nmFase ?? '')
+      )) {
         throw new ConflictException(
           crearError(
             'Grupo FACTURA sin facturaDocumentoId',
@@ -775,6 +809,11 @@ export class AsociarDocumentoGrupoFacturaV2UseCase {
         );
       }
       return;
+    }
+
+    if (contexto.grupo.origenObligacion === 'FACTURA' && contexto.grupo.facturaDocumentoId == null &&
+      !['adjunto_guia','adjunto_nota_ingreso'].includes(tipoRelacion)) {
+      throw new ConflictException(crearError('La recepción sin factura no genera una obligación financiera', 'NM_SIN_FACTURA_NO_FINANCIERO'));
     }
 
     if (!TIPOS_RELACION_PERMITIDOS.has(tipoRelacion)) {

@@ -1,3 +1,5 @@
+import { exigirAdmisionDocumentoFinanciero } from '../documental-v2/finanzas/admision-economica';
+import { exigirIdentidadVersionNm, exigirIdentidadPermanenteOcos } from './nm-identidad-version';
 import { ejecutarConfirmacion } from './archivado/archivado-postcommit';
 import { ArchivadoDocumentalService } from './archivado/archivado-documental.service';
 import { AlmacenRecuperacionRepository, AlmacenContexto, AlmacenScope } from './almacen-recuperacion.repository';
@@ -46,24 +48,37 @@ export class DocumentosRepository {
       clienteAbreviatura: row.empresa_codigo });
     this.normalizarIdentidadEmisorConfirmacion(input.tipoDocumental, metadata);
     this.validarMetadataConfirmacion(input.tipoDocumental, metadata);
+    await exigirIdentidadPermanenteOcos(tx,row.empresa_codigo,input.tipoDocumental,String(metadata.numero??'').trim());
   }
 
   // Called only from TmpIntegration.persist, using its existing transaction.
   async materializarTemporalConExecutor(tx: SqlExecutor, row: any, destination: string, input: any, actor: any) {
+    // A free TEMP learns its definitive context here, before file/custody planning in this same transaction.
+    // This is controlled completion for a new upload, never a repair/reassignment of an existing operation.
+    const contexto=await tx`UPDATE documentos.carga_operaciones SET expediente_id=COALESCE(expediente_id,${input.expedienteId}::bigint)
+      WHERE id=${row.id} AND operacion_tipo='tmp' AND empresa_codigo=${row.empresa_codigo}
+        AND cliente_destino_id=${row.cliente_destino_id} AND workspace_id=${row.workspace_id}
+        AND hash_sha256=${row.hash_sha256} AND tamano_bytes=${row.tamano_bytes}::bigint
+        AND documento_id IS NULL AND archivo_id IS NULL AND promovida_en IS NULL
+        AND (expediente_id IS NULL OR expediente_id=${input.expedienteId}::bigint) RETURNING id`;
+    if(contexto.length!==1)throw new ConflictException('NM_CARGA_CONTEXTO_FINAL_NO_ACREDITADO');
+    const facturaPreparada=row.metadata?.recepcionNm??row.metadata?.facturaNm;
     const candidate = row.metadata?.ocrCandidate;
     const real = candidate?.status === 'DONE' && candidate?.resultado?.ok === true;
     const metadata = { ...input.metadata, tipoDocumental: input.tipoDocumental,
       clienteAbreviatura: row.empresa_codigo,
       origenValidacion: real ? 'OCR_TEMP_VALIDADO' : 'MANUAL_SIN_OCR',
       validadoPor: actor.actorId, tempId: Number(row.id),
+      ...(facturaPreparada?{actorCargaOriginalId:Number(row.actor_id),workspaceCargaOriginalId:Number(row.workspace_id),
+        actorValidadorId:actor.actorId,workspaceValidadorId:actor.workspaceId}:{}),
       ...(this.archivado?.habilitado()?{archivadoNuevo:true}: {}),
       ...(row.metadata?.archivadoReserva?{archivadoReserva:row.metadata.archivadoReserva}:{}) };
     const fecha = String(metadata.fechaEmision);
     const [documento] = await tx`INSERT INTO documentos.documentos
-      (cliente_abreviatura,anio,mes,periodo_anio,periodo_mes,tipo_documental,estado,metadata)
+      (cliente_abreviatura,anio,mes,periodo_anio,periodo_mes,tipo_documental,estado,metadata,nm_contrato,nm_reclamacion_id)
       VALUES (${row.empresa_codigo},${Number(fecha.slice(0,4))},${Number(fecha.slice(5,7))},
         ${Number(fecha.slice(0,4))},${Number(fecha.slice(5,7))},${input.tipoDocumental},'pendiente_validacion',
-        ${JSON.stringify(metadata)}::jsonb) RETURNING *`;
+        ${JSON.stringify(metadata)}::jsonb,${Boolean(['OC','OS'].includes(input.tipoDocumental)&&row.metadata?.archivadoReserva?.nmContrato===true&&row.metadata?.archivadoReserva?.nmClase==='MAESTRO_OC_OS')},${facturaPreparada?.reclamacionId??null}::uuid) RETURNING *`;
     const [archivo] = await tx`INSERT INTO documentos.documentos_archivos
       (documento_id,carga_operacion_id,nombre_archivo,ruta_archivo,hash_sha256,tipo_version,version,
        es_version_actual,estado,area_origen,origen_archivo,metadata,storage_provider,storage_bucket,storage_key,
@@ -73,16 +88,40 @@ export class DocumentosRepository {
           documentoBaseId: input.documentoBaseId ?? null, tipoRelacion: input.tipoRelacion,
           contentType: row.content_type, tamanoBytes: Number(row.tamano_bytes) })}::jsonb,
         ${row.storage_provider},${row.storage_bucket},${destination},${row.workspace_id},${row.empresa_codigo},
-        ${row.cliente_destino_id},${input.expedienteId},${actor.actorId}) RETURNING *`;
+        ${row.cliente_destino_id},${input.expedienteId},${facturaPreparada?Number(row.actor_id):actor.actorId}) RETURNING *`;
+    if(facturaPreparada?.reclamacionId){
+      // Commercial claim owns the exact candidate BEFORE its state/identity becomes confirmed.
+      const bound=await tx`UPDATE documentos.carga_operaciones SET documento_id=${documento.id},archivo_id=${archivo.id},
+        expediente_id=COALESCE(expediente_id,${input.expedienteId}::bigint)
+        WHERE id=${row.id} AND (expediente_id IS NULL OR expediente_id=${input.expedienteId}::bigint) RETURNING id`;
+      if(bound.length!==1)throw new ConflictException('NM_CARGA_EXPEDIENTE_DIFERENTE');
+      const [claim]=await tx`SELECT id,fingerprint FROM bbti_nm.nm_reclamaciones_documentales
+        WHERE id=${facturaPreparada.reclamacionId}::uuid AND carga_operacion_id=${row.id}::bigint FOR UPDATE`;
+      if(!claim)throw new ConflictException('NM_CANDIDATO_PROPIO_NO_ACREDITADO');
+      await tx`SELECT bbti_nm.nm_r4_fijar_identidad(${claim.id}::uuid,${claim.fingerprint},${JSON.stringify(input.metadata)}::jsonb,
+        ${documento.id}::integer,${archivo.id}::integer,${actor.actorId}::integer,${actor.workspaceId}::integer,${actor.requestId})`;
+    }
     let ocr: any = { documento_id: documento.id, archivo_id: archivo.id,
       tipo_propuesto: input.tipoDocumental, estado: 'editado',
       metadata: { metadata, origenValidacion: 'manual_sin_ocr' } };
     let ocrId: number | null = null;
     if (real) {
+      let identidadOcr: string | null = null;
+      if (facturaPreparada?.reclamacionId) {
+        const [identidad] = await tx`SELECT identidad
+          FROM bbti_nm.nm_reclamaciones_documentales
+          WHERE id=${facturaPreparada.reclamacionId}::uuid
+            AND carga_operacion_id=${row.id}::bigint
+            AND documento_id=${documento.id}
+            AND estado IN ('ACTIVA','CONSUMIDA')`;
+        if (!identidad?.identidad)
+          throw new ConflictException('NM_OCR_IDENTIDAD_NO_ACREDITADA');
+        identidadOcr = identidad.identidad;
+      }
       const [saved] = await tx`INSERT INTO documentos.ocr_resultados
-        (documento_id,archivo_id,tipo_propuesto,estado,confidence,metadata)
+        (documento_id,archivo_id,tipo_propuesto,estado,confidence,clave_documental,metadata)
         VALUES (${documento.id},${archivo.id},${input.tipoDocumental},'editado',
-          ${candidate.resultado.confidence ?? null},${JSON.stringify({
+          ${candidate.resultado.confidence ?? null},${identidadOcr},${JSON.stringify({
             temporalOriginal: candidate.resultado, metadata, origenValidacion: 'ocr_temp_validado' })}::jsonb) RETURNING *`;
       ocr = saved; ocrId = Number(saved.id);
     }
@@ -603,9 +642,15 @@ export class DocumentosRepository {
     estado: string;
     metadata: any;
   }, executor?: SqlExecutor) {
-    const db=executor??sql;
+    if(!executor)return sql.begin(tx=>this.updateDocumentoOcrResult(params,tx));
+    const db=executor;
     const ocrMetadata = params.metadata;
     const extracted = ocrMetadata?.metadata ?? {};
+    const [current]=await db`SELECT d.*,EXISTS(SELECT 1 FROM bbti_nm.nm_reclamaciones_documentales r
+      WHERE r.documento_id=d.id AND r.estado='CONSUMIDA') AS nm_consumida
+      FROM documentos.documentos d WHERE d.id=${params.documentoId??null}::integer FOR UPDATE OF d`;
+    if(current?.estado==='confirmado'&&(current.nm_contrato||current.nm_consumida))
+      exigirIdentidadVersionNm(current,{...extracted,tipoDocumental:params.tipoDocumental});
 
     const rows = await db`
       UPDATE documentos.documentos
@@ -626,7 +671,7 @@ export class DocumentosRepository {
     `;
 
     if (params.tipoDocumental === 'FACTURA') {
-      await sql`
+      await db`
         INSERT INTO documentos.documentos_factura (
           documento_id,
           ruc_emisor,
@@ -1342,6 +1387,13 @@ export class DocumentosRepository {
       );
 
       this.validarMetadataConfirmacion(tipoDocumental, metadataFinal);
+      if(documentoBloqueado.estado==='confirmado'){
+        const consumed=await tx`SELECT id FROM bbti_nm.nm_reclamaciones_documentales
+          WHERE documento_id=${Number(documentoBloqueado.id)}::integer AND estado='CONSUMIDA'`;
+        if(documentoBloqueado.nm_contrato||consumed.length)
+          exigirIdentidadVersionNm(documentoBloqueado,{...metadataFinal,tipoDocumental});
+      }
+
 
       const claveDocumental = this.buildClaveDocumental(
         clienteAbreviatura,
@@ -1557,7 +1609,8 @@ export class DocumentosRepository {
               ${id == null ? 'validacionManual' : 'ocr'}::text, ${JSON.stringify(metadataOcrFinal)}::jsonb,
               'rucComprador', ${metadataFinal.rucComprador ?? null}::text,
               'codigoExpediente', ${metadataFinal.codigoExpediente ?? null}::text,
-              'tipoRelacion', ${tipoRelacion}::text
+              'tipoRelacion', ${tipoRelacion}::text,
+              'claveDocumental', ${claveDocumental}::text
             ),
           actualizado_en = now()
         WHERE d.id = ${Number(ocr.documento_id)}::bigint
@@ -1698,6 +1751,32 @@ export class DocumentosRepository {
       };
   }
 
+  async prevalidarFormularioNm(tx:SqlExecutor,o:any,metadata:Record<string,any>){
+    const [e]=await tx`SELECT codigo_expediente FROM documentos.expedientes WHERE id=${o.expedienteId}::bigint
+      AND empresa_codigo=${o.empresaCodigo} AND cliente_destino_id=${o.clienteDestinoId}::integer`;
+    if(!e)throw new ConflictException('NM_CONTEXTO_NO_VIGENTE');
+    const result:Record<string,any>={...metadata,codigoExpediente:e.codigo_expediente};
+    const tipo=String(o.nmContextoAlmacen.tipoDocumental);
+    this.normalizarIdentidadEmisorConfirmacion(tipo,result);
+    await this.completarProveedorDesdeCatalogoTx(tx,tipo,result,{});
+    this.validarMetadataConfirmacion(tipo,result);
+    return result;
+  }
+
+  /** Called only after server-side NM authorization and the durable confirmation claim. */
+  async confirmarAlmacenNmConExecutor(tx:SqlExecutor,o:any,metadata:Record<string,any>,ocrId:number|null,actorId:number){
+    const [archivo]=await tx`SELECT * FROM documentos.documentos_archivos WHERE id=${o.archivoId}::integer AND documento_id=${o.documentoId}::integer FOR UPDATE`;
+    const [documento]=await tx`SELECT * FROM documentos.documentos WHERE id=${o.documentoId}::integer AND nm_contrato FOR UPDATE`;
+    if(!archivo||!documento||Number(archivo.carga_operacion_id)!==o.id)throw new ConflictException('NM_CANDIDATO_PROPIO_NO_ACREDITADO');
+    const rows=await tx`SELECT * FROM documentos.ocr_resultados WHERE archivo_id=${o.archivoId}::integer AND documento_id=${o.documentoId}::integer ORDER BY id`;
+    let fuente:any;
+    if(ocrId!=null){fuente=rows.find((r:any)=>Number(r.id)===ocrId);if(!fuente)throw new ConflictException('NM_OCR_NO_CORRESPONDE');}
+    else {if(rows.length)throw new ConflictException('NM_OCR_EXISTENTE_REABRIR');fuente={documento_id:o.documentoId,archivo_id:o.archivoId,tipo_propuesto:o.nmContextoAlmacen.tipoDocumental,metadata:{metadata},estado:'manual'};}
+    const c=o.nmContextoAlmacen;
+    return this.confirmarDocumentoContextoConExecutor(tx,ocrId,{expedienteId:o.expedienteId,documentoBaseId:Number(c.documentoBaseId),grupoFacturaId:Number(c.grupoOrigenId),
+      tipoRelacion:c.tipoRelacion,esPrincipal:false,metadata:{...metadata,tipoDocumental:c.tipoDocumental,clienteAbreviatura:o.empresaCodigo}},actorId,fuente,archivo,documento,false);
+  }
+
   async confirmarRecuperacionAlmacenConExecutor(tx: SqlExecutor, documentoId: number, archivoId: number,
     input: { contexto: AlmacenContexto; scope: AlmacenScope; metadata: Record<string, any>; ocrResultadoId?: number | null }, usuarioId?: number) {
     const recovery = new AlmacenRecuperacionRepository();
@@ -1756,6 +1835,7 @@ export class DocumentosRepository {
     observacion?: string | null;
     marcarComoActual?: boolean;
     usuarioId?: number | null;
+    workspaceId?: number;
     areaOrigen?: string | null;
     origenArchivo?: string | null;
     metadataMerge?: Record<string, unknown> | null;
@@ -1763,7 +1843,17 @@ export class DocumentosRepository {
     recuperacionCompras?: { expedienteId: number; principalId: number; documentoIdCandidato: number;
       scope: { workspaceId: number; clienteDestinoId: number; empresa: string } };
   }) {
+    let planMaestro:any;
     const ejecutar = async (tx: SqlExecutor) => {
+      if(!params.recuperacionAlmacen&&!params.recuperacionCompras){
+      // Ordinary version entries lock the same ordered file set before document rows.
+      // The pre-materialized version is checked again under these final locks.
+      await tx`SELECT id FROM documentos.documentos_archivos
+        WHERE id=${params.archivoId}::integer OR documento_id=${params.documentoId}::integer ORDER BY id FOR UPDATE`;
+      await tx`SELECT id FROM documentos.documentos
+        WHERE id=${params.documentoId}::integer OR id IN (SELECT documento_id FROM documentos.documentos_archivos WHERE id=${params.archivoId}::integer)
+        ORDER BY id FOR UPDATE`;
+      }
       if (params.recuperacionAlmacen) {
         const r = params.recuperacionAlmacen;
         const recovery = new AlmacenRecuperacionRepository();
@@ -1847,6 +1937,20 @@ export class DocumentosRepository {
         );
       }
 
+      await exigirAdmisionDocumentoFinanciero(tx,params.documentoId,String(documento.tipo_documental));
+      if(documento.tipo_documental==='NOTA_INGRESO')throw new ConflictException('NM_NI_SIN_VERSIONES');
+      if(archivo.metadata?.versionado?.accion==='AGREGADO_COMO_VERSION' && Number(archivo.documento_id)===params.documentoId){
+        await this.archivado?.registrarDocumentoConfirmado(tx,params.documentoId,params.usuarioId??null,'VERSION_REPLAY',params.archivoId,params.workspaceId);
+        return {ok:true,idempotente:true,documento,archivo,documentoId:params.documentoId,archivoId:params.archivoId,version:archivo.version};
+      }
+      if(documento.nm_contrato){
+        if(Number(archivo.documento_id)!==params.documentoId){
+          const [candidato]=await tx`SELECT * FROM documentos.documentos WHERE id=${Number(archivo.documento_id)}::integer`;
+          if(!candidato)throw new ConflictException('NM_VERSION_CANDIDATO_NO_ACREDITADO');
+          exigirIdentidadVersionNm(documento,candidato);
+        }
+        exigirIdentidadVersionNm(documento,params.metadataMerge??{});
+      }
       const documentoAnteriorId = archivo.documento_id
         ? Number(archivo.documento_id)
         : null;
@@ -1889,6 +1993,7 @@ export class DocumentosRepository {
 
       const siguienteVersion = Number(versionRows[0]?.siguiente_version ?? 1);
 
+      if(planMaestro&&Number(planMaestro.f.version)!==siguienteVersion)throw new ConflictException('NM_VERSION_RESERVADA_CAMBIO');
       if (marcarComoActual) {
         await tx`
           UPDATE documentos.documentos_archivos
@@ -1993,11 +2098,13 @@ export class DocumentosRepository {
         RETURNING *
       `;
 
-      await this.archivado?.registrarDocumentoConfirmado(tx,Number(params.documentoId),params.usuarioId??null,'VERSION_ACEPTADA',Number(params.archivoId));
+      if(planMaestro)await this.archivado!.aplicarVersionMaestraNm(tx,planMaestro);
+      await this.archivado?.registrarDocumentoConfirmado(tx,Number(params.documentoId),params.usuarioId??null,'VERSION_ACEPTADA',Number(params.archivoId),params.workspaceId);
+      const archivoFinal=planMaestro?(await tx`SELECT * FROM documentos.documentos_archivos WHERE id=${params.archivoId}::integer`)[0]:archivoActualizado;
       return {
         ok: true,
         documento,
-        archivo: archivoActualizado,
+        archivo: archivoFinal,
         ocrResultado: ocrRows[0] ?? null,
         documentoId: Number(params.documentoId),
         archivoId: Number(params.archivoId),
@@ -2008,9 +2115,13 @@ export class DocumentosRepository {
       };
     };
     // Keep legacy Almacén semantics; only this guarded fallback uses serializable isolation.
-    return ejecutarConfirmacion(this.archivado,()=>params.recuperacionCompras || params.recuperacionAlmacen
-      ? sql.begin('isolation level serializable', ejecutar)
-      : sql.begin(ejecutar));
+    return ejecutarConfirmacion(this.archivado,()=>{
+      const commit=()=>params.recuperacionCompras || params.recuperacionAlmacen
+        ? sql.begin('isolation level serializable',ejecutar):sql.begin(ejecutar);
+      return this.archivado?.conVersionMaestraNm
+        ? this.archivado.conVersionMaestraNm(sql,params.documentoId,params.archivoId,p=>{planMaestro=p;return commit();})
+        : commit();
+    });
   }
 
 
@@ -2289,6 +2400,11 @@ export class DocumentosRepository {
         current.ruc_emisor ??
         null;
 
+      if(esCorreccionPostConfirmacion){
+        await exigirAdmisionDocumentoFinanciero(tx,id,String(current.tipo_documental));
+        const consumed=await tx`SELECT id FROM bbti_nm.nm_reclamaciones_documentales WHERE documento_id=${id}::integer AND estado='CONSUMIDA'`;
+        if(current.nm_contrato||consumed.length)exigirIdentidadVersionNm(current,{tipoDocumental,rucEmisor,serie:metadataNueva.serie??current.serie,numero,fechaEmision});
+      }
       const montoTotal = metadataNueva.montoTotal ?? current.monto_total ?? null;
       const moneda = metadataNueva.moneda ?? current.moneda ?? null;
 

@@ -1,4 +1,10 @@
 "use client";
+import { resolverGuiaNiDelGrupo } from '../../lib/almacen-guia-ni';
+import { getWorkspaceDocumentalV2 } from '@/services/documental-v2-workspace';
+import { entityVista, getAdjuntosGrupo, getGruposFactura, getGrupoFacturaPersistidoId, getGrupoFacturaDocumentoId, getGrupoDocumentoPrincipalDocumentoId } from '@/components/documental-v2/workspace-v2-utils';
+import type { WorkspaceV2GrupoFactura } from '@/types/documental-v2-workspace';
+import { RegularizarFacturaRecepcionModal } from './RegularizarFacturaRecepcionModal';
+import type { RecepcionFacturaCompras } from '@/services/carga-segura';
 import { cargarTemporalCompras, recuperarTemporalCompras, validarTemporalCompras, listarFacturasTempCompras, type ComprasTempResult } from "@/services/carga-segura";
 
 import Link from "next/link";
@@ -17,6 +23,7 @@ import { OcrValidationModal, type OcrValidationFormState } from "@/components/oc
 import { OcrProcessingDialog, type OcrProcessingStep } from "@/components/ocr/OcrProcessingDialog";
 import {
   DOCUMENTO_ADJUNTO_OPTIONS,
+  DOCUMENTO_ALMACEN_ADJUNTO_OPTIONS,
   DOCUMENTO_PRINCIPAL_OPTIONS,
   getDocumentoSummary,
   getDocumentoVisualState,
@@ -105,6 +112,44 @@ type OcrUploadRecovery = {
 };
 
 type DocumentoVinculado = Record<string, any>;
+
+// Informative projection only: memberships establish the group; the canonical relation establishes NI.
+function proyectarGuiasNiCompras(
+  grupos: WorkspaceV2GrupoFactura[], principalDocumentoId: number | null,
+  facturaDocumentoId: number | null, documentos: DocumentoVinculado[],
+) {
+  const candidatos = grupos.filter(grupo => {
+    const persistido = grupo.persistido as Record<string, unknown> | null | undefined;
+    return persistido && persistido.estado !== 'anulado' &&
+      Number(getGrupoFacturaDocumentoId(grupo)) === facturaDocumentoId &&
+      Number(getGrupoDocumentoPrincipalDocumentoId(grupo)) === principalDocumentoId;
+  });
+  if (!principalDocumentoId || !facturaDocumentoId || candidatos.length !== 1)
+    return { grupoFacturaId: null, estado: 'NO_ACREDITADO', parejas: [] };
+  const grupo = candidatos[0];
+  const grupoFacturaId = Number(getGrupoFacturaPersistidoId(grupo));
+  if (!Number.isSafeInteger(grupoFacturaId) || grupoFacturaId <= 0)
+    return { grupoFacturaId: null, estado: 'NO_ACREDITADO', parejas: [] };
+  const miembros = getAdjuntosGrupo(grupo).filter(miembro => {
+    const vista = entityVista<Record<string, any>>(miembro);
+    const persistido = miembro.persistido as Record<string, unknown> | null | undefined;
+    return vista.tipoRelacion === 'adjunto_guia' && persistido?.estado === 'activo' &&
+      Number(persistido.grupoFacturaId) === grupoFacturaId;
+  });
+  const guiaIds = miembros.map(miembro => Number(entityVista<Record<string, any>>(miembro).documentoId));
+  if (guiaIds.some(id => !Number.isSafeInteger(id) || id <= 0) || new Set(guiaIds).size !== guiaIds.length)
+    return { grupoFacturaId, estado: 'NO_ACREDITADO', parejas: [] };
+  const parejas = miembros.map(miembro => {
+    const vista = entityVista<Record<string, any>>(miembro);
+    const guiaId = Number(vista.documentoId);
+    const documento = documentos.find(d => getDocumentoId(d) === guiaId);
+    const original = vista.metadata?.compatibilidad?.documentoV1 ?? {};
+    const guia = { ...original, ...documento, documentoId: guiaId, tipoDocumental: 'GUIA_REMISION' };
+    const relacion = resolverGuiaNiDelGrupo(grupo, grupoFacturaId, guiaId);
+    return { guia, relacion };
+  });
+  return { grupoFacturaId, estado: grupo.consultaGuiaNi === 'COMPLETA' ? 'COMPLETA' : 'NO_CONSULTADA', parejas };
+}
 
 type ExpedienteDocumentosResponse = {
   success?: boolean;
@@ -1199,6 +1244,8 @@ export function CompraExpedienteEditor({
   const returnTo = requestedReturnTo && /^\/compras(?:[/?]|$)/.test(requestedReturnTo) ? requestedReturnTo : "/compras";
   const { data: expediente, isLoading, error } = useExpediente(id);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const regularizacionRef = useRef<{documentoBaseId:number;recepcion:RecepcionFacturaCompras}|null>(null);
+  const [regularizacionContexto, setRegularizacionContexto] = useState<number|null>(null);
   const [modalAbierto, setModalAbierto] = useState(false);
   const versionPendienteEnCursoRef = useRef(false);
   const [versionPendienteEnCurso, setVersionPendienteEnCurso] = useState(false);
@@ -1271,6 +1318,15 @@ export function CompraExpedienteEditor({
       return unwrapDocumentos(data);
     },
   });
+
+  const comprasWorkspaceQuery = useQuery({
+    queryKey: ["compras-workspace-v2", String(id)],
+    enabled: Boolean(id),
+    queryFn: () => getWorkspaceDocumentalV2(id),
+  });
+  useEffect(() => {
+    void queryClient.invalidateQueries({ queryKey: ["compras-workspace-v2", String(id)] });
+  }, [documentosQuery.dataUpdatedAt, id, queryClient]);
 
   const documentosPrincipales = useMemo(
     () =>
@@ -1521,6 +1577,9 @@ export function CompraExpedienteEditor({
     UploadYProcesarArgs
   >({
     mutationFn: async ({ accion, file }) => {
+      if (accion.tipoEsperado === 'FACTURA' && regularizacionRef.current &&
+          regularizacionRef.current.documentoBaseId !== Number(getDocumentoId(principalSeleccionado)))
+        throw new Error('La OC/OS cambió durante la selección de regularización. Abra nuevamente la recepción.');
       setProcessingFileName(file.name);
       setProcessingError(null);
       setPrevalidacionExistente(null);
@@ -1600,7 +1659,9 @@ export function CompraExpedienteEditor({
       if (['OC','OS','FACTURA'].includes(String(accion.tipoEsperado))) {
         return cargarTemporalCompras(file, { canalIngreso: "COMPRAS_EDITAR_UPLOAD", expedienteId: Number(id),
           tipoDocumental: accion.tipoEsperado as 'OC' | 'OS' | 'FACTURA',
-          ...(accion.grupo === 'adjunto' ? { documentoBaseId: Number(getDocumentoId(principalSeleccionado)) } : {}) });
+          ...(accion.grupo === 'adjunto' ? { documentoBaseId: Number(getDocumentoId(principalSeleccionado)) } : {}),
+          ...(accion.tipoEsperado === 'FACTURA' && regularizacionRef.current?.documentoBaseId === Number(getDocumentoId(principalSeleccionado))
+            ? {recepcion:regularizacionRef.current.recepcion} : {}) });
       }
       const uploadResponse = await subirDocumentoCargaSegura(uploadPayload, file, {
         idempotencyKey: crearCargaSeguraIdempotencyKey("editar", id),
@@ -2903,16 +2964,10 @@ export function CompraExpedienteEditor({
     DOCUMENTO_ADJUNTO_OPTIONS.find(
       (item) => item.tipoRelacionSugerida === "adjunto_guia",
     ) ?? null;
-  const otrosOptions = DOCUMENTO_ADJUNTO_OPTIONS.filter(
-    (item) =>
-      item.tipoRelacionSugerida !== "adjunto_factura" &&
-      item.tipoRelacionSugerida !== "adjunto_guia",
-  );
+  const notaIngresoOption = DOCUMENTO_ALMACEN_ADJUNTO_OPTIONS.find(item => item.tipoRelacionSugerida === "adjunto_nota_ingreso") ?? null;
   const facturas = documentosPorRelacion.get("adjunto_factura") ?? [];
-  const guias = documentosPorRelacion.get("adjunto_guia") ?? [];
-  const otrosDocumentos = otrosOptions.flatMap(
-    (item) => documentosPorRelacion.get(item.tipoRelacionSugerida) ?? [],
-  );
+  const gruposCompras = comprasWorkspaceQuery.data ? getGruposFactura(comprasWorkspaceQuery.data) : [];
+
 
   return (
     <>
@@ -3077,12 +3132,16 @@ export function CompraExpedienteEditor({
                     !principalSeleccionado ||
                     !isDocumentoConfirmado(principalSeleccionado)
                   }
-                  onClick={() => iniciarSeleccionArchivo(facturaOption, "adjunto")}
+                  onClick={() => { regularizacionRef.current = null; iniciarSeleccionArchivo(facturaOption, "adjunto"); }}
                 >
                   <FilePlus2 className="h-4 w-4" />
                   {facturas.length ? "Adjuntar otra factura" : "Adjuntar factura"}
                 </Button>
               ) : null}
+
+              {!modoSoloLectura && facturaOption && principalSeleccionado && isDocumentoConfirmado(principalSeleccionado) &&
+                <Button type="button" variant="outline" disabled={procesando}
+                  onClick={()=>setRegularizacionContexto(Number(getDocumentoId(principalSeleccionado)))}>Regularizar Factura</Button>}
 
               {!modoSoloLectura &&
               principalSeleccionado &&
@@ -3124,7 +3183,9 @@ export function CompraExpedienteEditor({
             ) : (
               <div className="space-y-4">
                 {facturaOption
-                  ? facturas.map((doc, index) => (
+                  ? facturas.map((doc, index) => {
+                    const proyeccion = proyectarGuiasNiCompras(gruposCompras, principalPendientesId, getDocumentoId(doc), documentosQuery.data ?? []);
+                    return (
                       <section
                         key={String(
                           getDocumentoId(doc) ??
@@ -3144,7 +3205,7 @@ export function CompraExpedienteEditor({
                             </div>
                           </div>
                           <span className="text-xs text-muted-foreground">
-                            Factura con Guía y sustentos propios
+                            Factura con Guías y Notas de ingreso
                           </span>
                         </div>
 
@@ -3173,115 +3234,39 @@ export function CompraExpedienteEditor({
                             />
                           </div>
 
-                          <div
-                            className={
-                              facturas.length === 1 && guiaOption && guias.length
-                                ? "min-w-0"
-                                : "min-w-0 rounded-xl border border-dashed p-3"
-                            }
-                          >
-                            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                              Guía
+                          <div className="min-w-0 space-y-3 lg:col-span-2">
+                            <div className="grid grid-cols-2 gap-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                              <div>Guía</div><div>Nota de ingreso</div>
                             </div>
-                            <div className="mt-3 space-y-3">
-                              {facturas.length === 1 &&
-                              guiaOption &&
-                              guias.length ? (
-                                guias.map((guia) => (
-                                  <DocumentoHumanoCard
-                                    key={String(
-                                      getDocumentoId(guia) ??
-                                        guia.archivo_id ??
-                                        guia.archivoId,
-                                    )}
-                                    doc={guia}
-                                    option={guiaOption}
-                                    onVer={(documento) =>
-                                      abrirDocumentoSoloLectura(documento, guiaOption)
-                                    }
-                                    readOnly={modoSoloLectura}
-                                  />
-                                ))
-                              ) : (
-                                <div className="rounded-lg border border-dashed px-3 py-5 text-sm text-muted-foreground">
-                                  Aún no se ha adjuntado una guía.
+                            {comprasWorkspaceQuery.isPending ? <p className="text-sm text-muted-foreground">Consultando relaciones documentales…</p>
+                              : comprasWorkspaceQuery.isError ? <p role="alert" className="text-sm text-destructive">No se pudieron consultar las relaciones de esta Factura.</p>
+                              : proyeccion.estado === 'NO_ACREDITADO' ? <p className="text-sm text-muted-foreground">No se pudo acreditar el grupo de esta Factura.</p>
+                              : !proyeccion.parejas.length ? <p className="text-sm text-muted-foreground">Sin Guías vinculadas a esta Factura.</p>
+                              : proyeccion.parejas.map(({guia, relacion}) => (
+                                <div key={getDocumentoId(guia)} data-guia-id={getDocumentoId(guia)} data-grupo-factura-id={proyeccion.grupoFacturaId} className="grid grid-cols-2 items-start gap-4">
+                                  <div className="min-w-0">
+                                    {guiaOption ? <DocumentoHumanoCard doc={guia} option={guiaOption}
+                                      onVer={documento => abrirDocumentoSoloLectura(documento, guiaOption)} readOnly /> : null}
+                                  </div>
+                                  <div className="min-w-0" data-ni-de-guia={getDocumentoId(guia)}>
+                                    {relacion.estado === 'EXPLICITA' && relacion.documento && notaIngresoOption
+                                      ? <DocumentoHumanoCard doc={relacion.documento} option={notaIngresoOption}
+                                          onVer={documento => abrirDocumentoSoloLectura(documento, notaIngresoOption)} readOnly />
+                                      : <div className="rounded-xl border border-dashed px-3 py-5 text-sm text-muted-foreground">
+                                          {relacion.estado === 'NO_ACREDITADA' ? 'Sin nota de ingreso.'
+                                            : relacion.estado === 'NO_CONSULTADA' ? 'Vinculación pendiente de consulta.'
+                                            : 'No se pudo verificar la vinculación.'}
+                                        </div>}
+                                  </div>
                                 </div>
-                              )}
-
-                              {!modoSoloLectura && !(facturas.length === 1 && guiaOption && guias.length) ? (
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  className="w-full"
-                                  disabled={true}
-                                >
-                                  <FilePlus2 className="h-4 w-4" />
-                                  Adjuntar guía
-                                </Button>
-                              ) : null}
-                            </div>
-                          </div>
-
-                          <div className="min-w-0 rounded-xl border border-dashed p-3">
-                            <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                              Otros sustentos
-                            </div>
-                            <div className="mt-3 space-y-3">
-                              {facturas.length === 1 &&
-                              otrosDocumentos.length ? (
-                                otrosOptions.flatMap((option) =>
-                                  (
-                                    documentosPorRelacion.get(
-                                      option.tipoRelacionSugerida,
-                                    ) ?? []
-                                  ).map((documento) => (
-                                    <DocumentoHumanoCard
-                                      key={String(
-                                        getDocumentoId(documento) ??
-                                          documento.archivo_id ??
-                                          documento.archivoId,
-                                      )}
-                                      doc={documento}
-                                      option={option}
-                                      onVer={(item) =>
-                                        abrirDocumentoSoloLectura(item, option)
-                                      }
-                                      readOnly={modoSoloLectura}
-                                    />
-                                  )),
-                                )
-                              ) : (
-                                <div className="rounded-lg border border-dashed px-3 py-5 text-sm text-muted-foreground">
-                                  Aún no se han adjuntado otros documentos.
-                                </div>
-                              )}
-
-                              {!modoSoloLectura ? (
-                              <Button
-                                  type="button"
-                                  variant="outline"
-                                  className="w-full"
-                                  disabled={true}
-                                >
-                                  <FilePlus2 className="h-4 w-4" />
-                                  Adjuntar sustento
-                                </Button>
-                              ) : null}
-                            </div>
+                              ))}
                           </div>
                         </div>
                       </section>
-                    ))
+                    );
+                    })
                   : null}
 
-                {facturas.length > 1 &&
-                (guias.length || otrosDocumentos.length) ? (
-                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
-                    Los documentos existentes de Guía/Otros sustentos no se
-                    reasignan visualmente entre múltiples facturas hasta contar
-                    con identidad exacta del contexto documental.
-                  </div>
-                ) : null}
               </div>
             )}
           </CardContent>
@@ -3764,6 +3749,20 @@ export function CompraExpedienteEditor({
               }}>Recuperar {option.label} pendiente</Button>;
           })}
       </div>
+      {regularizacionContexto && <RegularizarFacturaRecepcionModal key={`${id}:${regularizacionContexto}`}
+        expedienteId={Number(id)} documentoBaseId={regularizacionContexto}
+        onClose={()=>setRegularizacionContexto(null)}
+        onExistingLinked={async()=>{await Promise.all([
+          queryClient.invalidateQueries({queryKey:['expediente-documentos',String(id)]}),
+          queryClient.invalidateQueries({queryKey:['compras-c06-recepciones',Number(id)]}),
+        ]);}} onSelected={recepcion=>{
+          if (regularizacionContexto!==Number(getDocumentoId(principalSeleccionado)) || !facturaOption) {
+            setMensajeValidacion('La OC/OS seleccionada cambió. Abra nuevamente la regularización.'); return;
+          }
+          regularizacionRef.current={documentoBaseId:regularizacionContexto,recepcion};
+          setRegularizacionContexto(null); iniciarSeleccionArchivo(facturaOption,'adjunto');
+        }}/>}
+
       <OcrValidationModal
         open={modalAbierto}
         resultado={resultadoModal}

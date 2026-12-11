@@ -1,6 +1,7 @@
 import { hasFinanzasWorkspaceAccess } from '../common/finanzas-workspace-access';
 import {
   Controller,
+  BadRequestException,
   ForbiddenException,
   Body,
   Post,
@@ -31,6 +32,105 @@ export class DocumentalV2GatewayController {
     @Inject(NATS_CLIENT)
     private readonly nats: ClientProxy,
   ) {}
+
+  private async proxyCargaNm(method:'GET'|'PATCH'|'POST',id:string,suffix:string,authorization:string|undefined,requestId:string|undefined,body?:unknown){
+    const context=await this.validateAuthorization(authorization),actions=this.getWorkspaceActions(context);
+    if(!/^[1-9][0-9]*$/.test(id)||!Number.isSafeInteger(Number(id)))throw new BadRequestException('NM_OPERACION_INVALIDA');
+    const confirmar=actions.some((a:string)=>['documentos.confirmar_ocr','ocr.confirmar'].includes(a));
+    if(method!=='GET'&&(!confirmar||!actions.includes('documentos.vincular_expediente')))
+      throw new ForbiddenException('No tienes permiso para confirmar documentos');
+    if(method==='GET'&&!confirmar&&!actions.includes('documentos.ver'))throw new ForbiddenException('No tienes permiso para consultar documentos');
+    try{
+      const response=await axios.request({method,url:`${this.getBaseUrl()}/documental-v2/almacen/cargas/${id}${suffix}`,
+        data:body,headers:this.buildDocumentosForwardHeaders(authorization,requestId,context)});
+      return this.unwrap(response);
+    }catch(error:any){this.throwUpstreamHttpException(error);}
+  }
+  @Get('almacen/principales')
+  async listarPrincipalesAlmacenNm(@Query() query:Record<string,unknown>,
+    @Headers('authorization') authorization:string|undefined,@Headers(REQUEST_ID_HEADER) requestId:string|undefined) {
+    const context=await this.validateAuthorization(authorization),actions=this.getWorkspaceActions(context);
+    if(!actions.some((a:string)=>['documentos.ver','documentos.confirmar_ocr','ocr.confirmar'].includes(a)))
+      throw new ForbiddenException('No tienes permiso para consultar documentos');
+    const params={texto:String(query.texto??'').trim(),offset:Number(query.offset??0),limit:Number(query.limit??21)};
+    if(params.texto.length>200||!Number.isSafeInteger(params.offset)||params.offset<0||params.offset>10000||
+      !Number.isSafeInteger(params.limit)||params.limit<1||params.limit>51)throw new BadRequestException('NM_CONSULTA_PRINCIPALES_INVALIDA');
+    try {
+      return this.unwrap(await axios.request({method:'GET',url:`${this.getBaseUrl()}/documental-v2/almacen/principales`,params,
+        headers:this.buildDocumentosForwardHeaders(authorization,requestId,context)}));
+    } catch(error:any){this.throwUpstreamHttpException(error);}
+  }
+  @Get('almacen/cargas')
+  async listarPendientesAlmacenNm(
+    @Query() query: Record<string,unknown>,
+    @Headers('authorization') authorization: string | undefined,
+    @Headers(REQUEST_ID_HEADER) requestId: string | undefined,
+  ) {
+    const context = await this.validateAuthorization(authorization);
+    const actions = this.getWorkspaceActions(context);
+
+    if (!actions.some((a:string) =>
+      ['documentos.confirmar_ocr','ocr.confirmar','documentos.ver'].includes(a)))
+      throw new ForbiddenException('No tienes permiso para consultar documentos');
+
+    const params: Record<string,string> = {};
+    for (const key of [
+      'expedienteId','documentoBaseId','grupoFacturaId','guiaDocumentoId',
+    ]) {
+      const value = query[key];
+      if (value === undefined &&
+          ['grupoFacturaId','guiaDocumentoId'].includes(key))
+        continue;
+      if (typeof value !== 'string' ||
+          !/^[1-9][0-9]*$/.test(value) ||
+          !Number.isSafeInteger(Number(value)))
+        throw new BadRequestException('NM_CONTEXTO_INPUT_INVALIDO');
+      params[key] = value;
+    }
+
+    try {
+      const response = await axios.request({
+        method: 'GET',
+        url: `${this.getBaseUrl()}/documental-v2/almacen/cargas`,
+        params,
+        headers: this.buildDocumentosForwardHeaders(
+          authorization,requestId,context,
+        ),
+      });
+      return this.unwrap(response);
+    } catch(error:any) {
+      this.throwUpstreamHttpException(error);
+    }
+  }
+
+  @Get('almacen/cargas/:id')
+  recuperarCargaNm(@Param('id') id:string,@Headers('authorization') authorization:string|undefined,@Headers(REQUEST_ID_HEADER) requestId:string|undefined){
+    return this.proxyCargaNm('GET',id,'',authorization,requestId);
+  }
+  @Patch('almacen/cargas/:id/borrador')
+  guardarBorradorNm(@Param('id') id:string,@Headers('authorization') authorization:string|undefined,@Headers(REQUEST_ID_HEADER) requestId:string|undefined,@Body() body:unknown){
+    return this.proxyCargaNm('PATCH',id,'/borrador',authorization,requestId,body);
+  }
+  @Post('almacen/cargas/:id/confirmar')
+  confirmarCargaNm(@Param('id') id:string,@Headers('authorization') authorization:string|undefined,@Headers(REQUEST_ID_HEADER) requestId:string|undefined,@Body() body:unknown){
+    return this.proxyCargaNm('POST',id,'/confirmar',authorization,requestId,body);
+  }
+
+  @Post('grupos-factura/abrir-recepcion')
+  async abrirRecepcion(
+    @Headers('authorization') authorization: string | undefined,
+    @Headers(REQUEST_ID_HEADER) requestId: string | undefined,
+    @Body() body: { principalId: number; aperturaClave: string; fingerprint: string },
+  ) {
+    const contexto = await this.validateAuthorization(authorization);
+    this.assertPuedeMaterializarContexto(contexto);
+    try {
+      const response = await axios.post(`${this.getBaseUrl()}/documental-v2/grupos-factura/abrir-recepcion`,
+        { principalId: body.principalId, aperturaClave: body.aperturaClave, fingerprint: body.fingerprint },
+        { headers: this.buildDocumentosForwardHeaders(authorization, requestId, contexto) });
+      return this.unwrap(response);
+    } catch (error: any) { this.throwUpstreamHttpException(error); }
+  }
 
   private getBaseUrl() {
     return (
@@ -345,6 +445,11 @@ export class DocumentalV2GatewayController {
     @Body() body: any,
   ) {
     const contexto = await this.validateAuthorization(authorization);
+    if(body?.recepcion){
+      const acciones=this.getWorkspaceActions(contexto);
+      if(!acciones.includes('documentos.vincular_expediente')||!acciones.some(a=>['documentos.confirmar_ocr','ocr.confirmar'].includes(a)))
+        throw new ForbiddenException('No tienes permiso para regularizar recepciones');
+    }
 
     try {
       const response = await axios.post(

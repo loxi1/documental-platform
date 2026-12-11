@@ -25,9 +25,9 @@ describe('Caminos efectivos de persistencia y confirmación transversal NAS',()=
  it.each([
   ['OC',undefined,'002952',undefined,'OC_002952.pdf'],['OS',undefined,'000177',undefined,'OS_000177.pdf'],
   ['ORDEN_PAGO',undefined,'000123',undefined,'OP_000123.pdf'],
-  ['FACTURA','OC','00001878','FF62','OC_002952__FACTURA_FF62-00001878_20101351921.pdf'],
-  ['GUIA_REMISION','OC','307','T004','OC_002952__GUIA_T004-307_20101351921.pdf'],
-  ['NOTA_INGRESO','OS','0000003279',undefined,'OS_002952__NOTA_INGRESO_0000003279.pdf'],
+  ['FACTURA','OC','00001878','FF62','OC_002952_12__FACTURA_FF62-00001878_20101351921.pdf'],
+  ['GUIA_REMISION','OC','307','T004','OC_002952_12__GUIA_T004-307_20101351921.pdf'],
+  ['NOTA_INGRESO','OS','0000003279',undefined,'OS_002952_12__NOTA_INGRESO_0000003279.pdf'],
   ['FACTURA','OP','00001878','FF62','OP_002952__FACTURA_FF62-00001878_20101351921.pdf'],
   ['RECIBO_HONORARIO','OP','123','E001','OP_002952__RH_E001-123_20101351921.pdf'],
  ])('confirmación %s/%s propaga tipo, destino, reserva y postcommit',async(tipo,parent,numero,serie,name)=>{

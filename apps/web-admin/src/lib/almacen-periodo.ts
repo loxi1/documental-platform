@@ -5,7 +5,8 @@ export function almacenPeriodQueryOptions(params: RevisionContableParams, scope:
   fetchPage: (params: RevisionContableParams, signal: AbortSignal) => Promise<RevisionContableResponse>, readScope: () => Scope | null) {
   const identity = (s: Scope | null) => s ? JSON.stringify([s.empresa.trim().toUpperCase(), s.workspaceId, String(s.clienteDestinoId ?? ''), s.sub, s.sessionContextId]) : null;
   const expected = identity(scope);
-  const enabled = Boolean(scope?.empresa.trim() && Number(scope.workspaceId) > 0 && Number.isInteger(params.anio) && Number(params.anio) > 0 && Number.isInteger(params.mes) && Number(params.mes) >= 1 && Number(params.mes) <= 12);
+  const sinPeriodo = params.criterioPeriodo === 'CREACION_RECEPCION' && params.tipoPrincipal === 'OC,OS' && params.nmFase === 'SIN_FACTURA' && params.anio === undefined && params.mes === undefined;
+  const enabled = Boolean(scope?.empresa.trim() && Number(scope.workspaceId) > 0 && (sinPeriodo || (Number.isInteger(params.anio) && Number(params.anio) > 0 && Number.isInteger(params.mes) && Number(params.mes) >= 1 && Number(params.mes) <= 12)));
   return { queryKey: ['revision-contable', 'ALMACEN', expected, params], enabled,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const check = () => { if (signal.aborted || !enabled || identity(readScope()) !== expected) throw new Error('ALMACEN_PERIODO_O_CONTEXTO_OBSOLETO'); };

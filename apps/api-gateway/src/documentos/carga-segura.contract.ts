@@ -7,8 +7,8 @@ export const SECURE_UPLOAD = {
   multipartTotalBytes: 16 * 1024 * 1024,
   timeoutMs: 55_000,
 
-  maxFields: 8,
-  maxParts: 10,
+  maxFields: 11,
+  maxParts: 13,
   maxFieldSizeBytes: 64 * 1024,
   maxIdempotencyKeyLength: 128,
 
@@ -19,6 +19,9 @@ export const SECURE_UPLOAD = {
   ]),
 
   allowedBodyFields: new Set<string>([
+    'guiaDocumentoId',
+    'recepcionIntencion',
+    'aperturaClave',
     'expedienteId',
     'documentoBaseId',
     'grupoFacturaId',
@@ -50,6 +53,11 @@ export const SECURE_UPLOAD = {
 } as const;
 
 export type SecureUploadExternalData =
+  | { kind: 'NM_ALMACEN'; accion: string; operacionId: number; cargaOperacionId: number;
+      documentoId: number | null; archivoId: number | null; grupoFacturaId: number;
+      guiaDocumentoId: number | null; actorOriginalId: number; revision: number;
+      estadoTransporte: string; requiereReconciliacion: boolean; nuevoDocumento: boolean }
+
   | {
       kind: 'CREATED';
       documentoId: number;

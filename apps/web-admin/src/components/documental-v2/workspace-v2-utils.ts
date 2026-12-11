@@ -307,8 +307,28 @@ export function getGrupoVista(grupo: WorkspaceV2GrupoFactura) {
   return entityVista<WorkspaceV2GrupoFactura>(grupo);
 }
 
+export function getGrupoNmFase(
+  grupo?: WorkspaceV2GrupoFactura | null,
+): "RESERVADA" | "SIN_FACTURA" | "CON_FACTURA" | null {
+  const vista = entityVista<AnyRecord>(grupo);
+  const metadata = asRecord(vista.metadata);
+  const fase = metadata.nmFase;
+
+  return fase === "RESERVADA" ||
+    fase === "SIN_FACTURA" ||
+    fase === "CON_FACTURA"
+    ? fase
+    : null;
+}
+
 export function getGrupoFacturaLabel(grupo: WorkspaceV2GrupoFactura) {
   const vista = getGrupoVista(grupo) as AnyRecord;
+  const facturaId = getGrupoFacturaDocumentoId(grupo);
+
+  if (facturaId === null && getGrupoNmFase(grupo) === "SIN_FACTURA") {
+    return "Sin Factura";
+  }
+
   return textValue(vista.facturaLabel ?? vista.factura_label, "Factura no informada");
 }
 

@@ -476,6 +476,9 @@ export class ExpedientesService {
     limit?: number;
     offset?: number;
     soloPendientesFinanzas?: boolean;
+    criterioPeriodo?: string;
+    tipoPrincipal?: string;
+    nmFase?: string;
   }, finanzas?: {
     workspaceId: number;
     clienteDestinoId: number | null;

@@ -1,3 +1,5 @@
+import { CargaSeguraRepository } from '../documentos/carga-segura/carga-segura.repository';
+import { TmpRepository } from '../documentos/tmp/tmp.repository';
 import { ArchivadoCoreModule } from '../documentos/archivado/archivado-core.module';
 import { BuscarContextosOpService } from './finanzas/buscar-contextos-op.service';
 import { OrdenPagoController } from './finanzas/orden-pago.controller';
@@ -49,7 +51,7 @@ import {
 @Module({
   imports: [ArchivadoCoreModule,DocumentoEventosModule],
   controllers: [DocumentalV2Controller, OrdenPagoController],
-  providers: [
+  providers: [CargaSeguraRepository, TmpRepository,
     ConfirmacionDocumentalService,
     DocumentosRepository,
     OrquestarConfirmacionDocumentalV2UseCase,

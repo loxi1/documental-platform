@@ -14,6 +14,12 @@ export type CrearObligacionSnapshotInput = {
   usoBeneficiarioAplicado?: string | null;
 };
 
+/** Existing invoice default, shared by ordinary creation and NM consumption. */
+export function snapshotFacturaInicial(): Omit<CrearObligacionSnapshotInput,'grupoFacturaId'> {
+  return {conceptoId:null,requiereRegularizacionAplicada:true,estadoRegularizacion:'REGULARIZADO',
+    periodoAnio:null,periodoMes:null,codigoPago:null};
+}
+
 export type ObligacionSnapshotRegularizacion = {
   grupoFacturaId: number;
   requiereRegularizacionAplicada: boolean;

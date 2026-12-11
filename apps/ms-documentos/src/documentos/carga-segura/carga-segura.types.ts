@@ -13,6 +13,9 @@ export interface CargaSeguraCommand {
   documentoBaseId?: number | null;
   grupoFacturaId?: number | null;
   actorId: number;
+  guiaDocumentoId?: number | null;
+  recepcionIntencion?: 'RECUPERAR_O_CREAR' | 'OTRA_RECEPCION';
+  aperturaClave?: string | null;
 
   idempotencyKey: string;
   requestId: string | null;
@@ -94,7 +97,15 @@ export interface CargaSeguraReconciliationRequiredResult extends CargaSeguraBase
   errorCode: string;
 }
 
+export interface CargaSeguraNmResult {
+  kind: 'NM_ALMACEN'; accion: NmAlmacenAccion; operacionId: number;
+  documentoId: number | null; archivoId: number | null; grupoFacturaId: number;
+  guiaDocumentoId: number | null; actorOriginalId: number; revision: number;
+  estadoTransporte: string; requiereReconciliacion: boolean; nuevoDocumento: boolean;
+}
+
 export type CargaSeguraResult =
+  | CargaSeguraNmResult
   | CargaSeguraCreatedResult
   | CargaSeguraReplayedResult
   | CargaSeguraDuplicateResult
@@ -121,7 +132,21 @@ export interface ReservarCargaSeguraInput {
   metadata?: CargaSeguraMetadata;
 }
 
+/** Raw SQL actions; none means permission to issue another PUT by itself. */
+export type NmAlmacenAccion = 'RECUPERAR' | 'CANCELADA' | 'CONSULTAR_VINCULAR'
+  | 'RECUPERAR_DOCUMENTO' | 'CONCILIAR_SIN_PUT' | 'CONTINUAR_MISMA_OPERACION';
+export interface NmAlmacenReserva {
+  principalId: number; grupoFacturaId: number | null; guiaDocumentoId: number | null;
+  tipoDocumental: 'GUIA_REMISION' | 'NOTA_INGRESO';
+  hash: string; bytes: number; mime: string; bucket: string; filename: string;
+  fingerprint: string; fingerprintVersion: string; idempotencyKey: string;
+  requestId: string; accion: 'RECUPERAR_O_CREAR' | 'OTRA_RECEPCION';
+  aperturaClave: string | null;
+}
 export interface CargaSeguraOperacionRow {
+  nmContextoAlmacen?: Record<string, unknown> | null;
+  nmRevisionRecuperacion?: number | string;
+
   id: number;
   workspaceId: number;
   empresaCodigo: string;
@@ -184,6 +209,7 @@ export interface CargaSeguraStoragePutInput extends CargaSeguraStorageObject {
   body: Buffer;
   contentType: string;
   hashSha256: string;
+  operationIdentity?: string;
 }
 
 export interface CargaSeguraStorageDeleteInput extends CargaSeguraStorageObject {}
@@ -229,6 +255,8 @@ export type CargaSeguraCompensationResult =
 export interface CargaSeguraPersistenciaInput {
   operacion: CargaSeguraOperacionRow;
   command: CargaSeguraCommand;
+  /** Server-owned persisted identity, separate from the authenticated effective command. */
+  identidadOriginal?: CargaSeguraOperacionRow;
   fecha?: Date;
 }
 

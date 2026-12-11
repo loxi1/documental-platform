@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { TmpConnection } from '../tmp/tmp.repository';
 import { conExclusionFisica, poseeExclusionFisica, protegerReservaConfirmadaFisica } from '../archivado/archivado-exclusion';
 import {
   DeleteObjectCommand,
@@ -29,6 +31,9 @@ import type {
 } from './carga-segura.types';
 
 export interface CargaSeguraStorage {
+  conSesionFisica?<T>(connection:TmpConnection,bucket:string,keys:string[],work:()=>Promise<T>):Promise<T>;
+  verificarUploadNm?(input:CargaSeguraStorageObject & {operationIdentity:string;hashSha256:string;tamanoBytes:number}):Promise<void>;
+
   exists(input: CargaSeguraStorageObject): Promise<boolean>;
 
   putObject(
@@ -85,8 +90,29 @@ export function buildCargaSeguraStorageKey(
 @Injectable()
 export class R2CargaSeguraStorage implements CargaSeguraStorage {
   private client: S3Client | null = null;
+  private readonly sesionFisica=new AsyncLocalStorage<TmpConnection>();
 
   constructor(private readonly config: ConfigService) {}
+
+  async conSesionFisica<T>(connection:TmpConnection,bucket:string,keys:string[],work:()=>Promise<T>):Promise<T>{
+    const cuenta=this.config.get<string>('R2_ACCOUNT_ID')||this.config.get<string>('CLOUDFLARE_ACCOUNT_ID');
+    if(!cuenta)throw new Error('ARCHIVADO_CUENTA_R2_REQUERIDA');
+    const ordered=[...new Set(keys)].sort();
+    const run=(i:number):Promise<T>=>i===ordered.length?work():conExclusionFisica(connection,cuenta,bucket,ordered[i],()=>run(i+1));
+    return this.sesionFisica.run(connection,()=>run(0));
+  }
+
+  async verificarUploadNm(input:CargaSeguraStorageObject & {operationIdentity:string;hashSha256:string;tamanoBytes:number}):Promise<void>{
+    const response=await this.getClient().send(new GetObjectCommand({Bucket:input.bucket,Key:input.key}));
+    const body=response.Body as Readable;
+    try{
+      if(!body || response.ContentLength!==input.tamanoBytes || response.Metadata?.sha256!==input.hashSha256
+        || response.Metadata?.['operation-id']!==input.operationIdentity)throw new Error('NM_OBJETO_IDENTIDAD_NO_ACREDITADA');
+      const h=createHash('sha256');let bytes=0;
+      for await(const chunk of body){bytes+=chunk.length;if(bytes>input.tamanoBytes)throw new Error('NM_OBJETO_TAMANO_INVALIDO');h.update(chunk);}
+      if(bytes!==input.tamanoBytes || h.digest('hex')!==input.hashSha256)throw new Error('NM_OBJETO_INTEGRIDAD_INVALIDA');
+    }finally{body?.destroy();}
+  }
 
   async exists(input: CargaSeguraStorageObject): Promise<boolean> {
     try {
@@ -244,6 +270,7 @@ export class R2CargaSeguraStorage implements CargaSeguraStorage {
           ContentType: input.contentType,
           Metadata: {
             sha256: input.hashSha256,
+            ...(input.operationIdentity ? {'operation-id':input.operationIdentity} : {}),
           },
           IfNoneMatch: '*',
         }),
@@ -304,7 +331,7 @@ export class R2CargaSeguraStorage implements CargaSeguraStorage {
     const account=this.config.get<string>('R2_ACCOUNT_ID')||this.config.get<string>('CLOUDFLARE_ACCOUNT_ID');
     if(!account||!poseeExclusionFisica(account,bucket,key))throw new Error('ARCHIVADO_DELETE_SIN_EXCLUSION');
     const {sql}=await import('@documental/database');
-    await protegerReservaConfirmadaFisica(sql,account,bucket,key);
+    await protegerReservaConfirmadaFisica(this.sesionFisica.getStore()??sql,account,bucket,key);
   }
   private async conExclusion<T>(bucket:string,keys:string[],work:()=>Promise<T>):Promise<T>{
     if(this.config.get<string>('R2_NAS_ARCHIVE_ENABLED')!=='true')return work();

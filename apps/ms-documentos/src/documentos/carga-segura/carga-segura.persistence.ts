@@ -1,3 +1,4 @@
+import { exigirAdmisionEconomica } from '../../documental-v2/finanzas/admision-economica';
 import { ConfigService } from '@nestjs/config';
 import { Injectable, Optional } from '@nestjs/common';
 import { sql } from '@documental/database';
@@ -20,25 +21,46 @@ export class CargaSeguraPersistence {
     connection: TmpConnection,
     input: CargaSeguraPersistenciaInput,
     fence: { fencingToken: string; attempt: number; storageBucket: string; storageKey: string },
+    verificacionNm?: { operationIdentity: string; hashSha256: string; tamanoBytes: number },
   ): Promise<CargaSeguraPersistenciaResult> {
     if (!fence.fencingToken || !Number.isSafeInteger(fence.attempt) || fence.attempt <= 0 || !fence.storageBucket || !fence.storageKey || !['ALMACEN_LEGACY_UPLOAD_GUIA', 'ALMACEN_LEGACY_UPLOAD_NOTA_INGRESO'].includes(input.command.canalIngreso)) {
       throw this.persistenceError('P3_FENCING_INPUT_INVALID');
     }
+    const origen = input.identidadOriginal ?? input.command;
+    if(verificacionNm && (!input.identidadOriginal || !input.operacion.nmContextoAlmacen ||
+      verificacionNm.operationIdentity!==`nm:${input.operacion.id}:${fence.attempt}:${fence.fencingToken}` ||
+      verificacionNm.hashSha256!==input.operacion.hashSha256 || verificacionNm.tamanoBytes!==input.operacion.tamanoBytes))
+      throw this.persistenceError('NM_PRUEBA_FISICA_INCOMPATIBLE');
     // One transaction, one reserved connection: state CAS and all documentary effects.
     return this.tmpRepository.transaction(connection, async tx => {
+      if(input.identidadOriginal){
+        const principal=Number(input.operacion.nmContextoAlmacen?.principalId);
+        if(!Number.isSafeInteger(principal)||principal<=0)throw this.persistenceError('NM_PRINCIPAL_NO_ACREDITADO');
+        // Authorization can change while R2 I/O is in flight; recheck under this commit's locks.
+        await tx`SELECT bbti_nm.nm_actor_contexto(${input.command.actorId}::integer,
+          ${input.command.workspaceId}::integer,${principal}::bigint)`;
+      }
       const updated = await tx`
         UPDATE documentos.carga_operaciones
-        SET estado = 'almacenada', almacenada_en = COALESCE(almacenada_en, now()), actualizado_en = now()
+        SET estado = 'almacenada', almacenada_en = COALESCE(almacenada_en, now()), actualizado_en = now(),
+          requiere_reconciliacion = false,
+          metadata = CASE WHEN ${Boolean(verificacionNm)}::boolean THEN metadata || jsonb_build_object(
+            'nmVerificacionFisica', jsonb_build_object('operationIdentity',${verificacionNm?.operationIdentity??null}::text,
+              'sha256',${verificacionNm?.hashSha256??null}::text,'bytes',${verificacionNm?.tamanoBytes??null}::bigint,
+              'actorId',${input.command.actorId}::integer,'workspaceId',${input.command.workspaceId}::integer,
+              'requestId',${input.command.requestId??null}::text,'verificadoEn',clock_timestamp())) ELSE metadata END
         WHERE id = ${input.operacion.id}::bigint
           AND operacion_tipo = 'carga_segura'
-          AND estado = 'iniciada'
-          AND requiere_reconciliacion = false
+          AND (estado = 'iniciada' AND requiere_reconciliacion = false OR
+            ${Boolean(verificacionNm)}::boolean AND nm_equivalencia_almacen IS NOT NULL
+            AND estado='requiere_reconciliacion' AND requiere_reconciliacion)
+          AND NOT(metadata ? 'nmCancelacionPreparada') AND NOT(metadata ? 'nmConfirmacion')
           AND documento_id IS NULL AND archivo_id IS NULL
-          AND workspace_id = ${input.command.workspaceId}::integer
+          AND workspace_id = ${origen.workspaceId}::integer
           AND empresa_codigo = ${input.command.empresaCodigo}::text
           AND cliente_destino_id IS NOT DISTINCT FROM ${input.command.clienteDestinoId}::integer
           AND expediente_id IS NOT DISTINCT FROM ${input.command.expedienteId}::bigint
-          AND actor_id = ${input.command.actorId}::integer
+          AND actor_id = ${origen.actorId}::integer
           AND canal_ingreso = ${input.command.canalIngreso}::text
           AND storage_provider = 'r2'
           AND storage_bucket IS NOT NULL AND storage_key IS NOT NULL
@@ -60,7 +82,7 @@ export class CargaSeguraPersistence {
       // persistirEnTx preserves its pre-existing 'almacenada' precondition.
       // Any failure rolls back the state CAS together with document/file writes.
       return this.persistirEnTx(tx, input, fence);
-    });
+    },Boolean(input.identidadOriginal));
   }
   async persistir(
     input: CargaSeguraPersistenciaInput,
@@ -73,6 +95,11 @@ export class CargaSeguraPersistence {
     input: CargaSeguraPersistenciaInput,
     fence?: { fencingToken: string; attempt: number; storageBucket: string; storageKey: string },
   ): Promise<CargaSeguraPersistenciaResult> {
+      await exigirAdmisionEconomica(tx,{grupoFacturaId:input.command.grupoFacturaId,tipoDocumental:input.command.tipoDocumental,tipoRelacion:input.command.tipoRelacion});
+      const origen = input.identidadOriginal ?? input.command;
+      const nm=input.operacion.nmContextoAlmacen;
+      const grupoOrigen=nm ? Number(nm.grupoOrigenId) : input.command.grupoFacturaId ?? null;
+      const baseOrigen=nm ? Number(nm.documentoBaseId) : input.command.documentoBaseId ?? null;
       const operacionRows = await tx`
         SELECT
           id,
@@ -136,7 +163,7 @@ export class CargaSeguraPersistence {
             operacion.storage_bucket !== fence.storageBucket ||
             operacion.storage_key !== fence.storageKey ||
             operacion.canal_ingreso !== input.command.canalIngreso ||
-            Number(operacion.workspace_id) !== input.command.workspaceId ||
+            Number(operacion.workspace_id) !== origen.workspaceId ||
             String(operacion.empresa_codigo) !== input.command.empresaCodigo) {
           throw this.persistenceError('P3_FENCING_STALE_OR_UNCERTAIN', { operacionId: input.operacion.id });
         }
@@ -244,7 +271,7 @@ export class CargaSeguraPersistence {
           estado,
           metadata,
           periodo_anio,
-          periodo_mes
+          periodo_mes,nm_contrato,nm_grupo_origen,nm_guia_id,nm_reclamacion_id
         )
         VALUES (
           ${input.command.empresaCodigo}::text,
@@ -254,25 +281,29 @@ export class CargaSeguraPersistence {
           'pendiente_ocr',
           ${JSON.stringify({
             origen: 'DOCUMENTOS_CARGA_SEGURA_2_1C',
+            ...(nm ? {nmActorEfectivoId:input.command.actorId,nmWorkspaceEfectivoId:input.command.workspaceId} : {}),
             ...(this.config?.get<string>('R2_NAS_ARCHIVE_ENABLED')==='true'?{archivadoNuevo:true}:{}),
-            workspaceId: input.command.workspaceId,
+            workspaceId: origen.workspaceId,
             empresaCodigo: input.command.empresaCodigo,
             clienteDestinoId: input.command.clienteDestinoId,
             expedienteId,
-            documentoBaseId: input.command.documentoBaseId ?? null,
-            grupoFacturaId: input.command.grupoFacturaId ?? null,
+            documentoBaseId: baseOrigen,
+            grupoFacturaId: grupoOrigen,
             cargaOperacionId: input.operacion.id,
             canalIngreso: input.command.canalIngreso,
             tipoRelacion: input.command.tipoRelacion,
             esPrincipal: input.command.esPrincipal,
-            nombreArchivo: input.command.nombreArchivo,
+            nombreArchivo: origen.nombreArchivo,
             contentType: input.command.contentType,
             tamanoBytes: input.command.tamanoBytes,
             hashSha256: input.operacion.hashSha256,
             ...input.command.metadata,
           })}::jsonb,
           ${year}::integer,
-          ${month}::integer
+          ${month}::integer,
+          ${Boolean(nm)}::boolean,${nm ? grupoOrigen : null}::bigint,
+          ${nm?.guiaDocumentoId == null ? null : Number(nm.guiaDocumentoId)}::integer,
+          ${input.operacion.metadata?.nmReclamacionId ?? null}::uuid
         )
         RETURNING id
       `;
@@ -311,7 +342,7 @@ export class CargaSeguraPersistence {
         )
         VALUES (
           ${documentoId}::integer,
-          ${input.command.nombreArchivo}::text,
+          ${origen.nombreArchivo}::text,
           ${storageKey}::text,
           ${input.operacion.hashSha256}::text,
           'original',
@@ -326,8 +357,8 @@ export class CargaSeguraPersistence {
             tipoDocumental: input.command.tipoDocumental,
             tipoRelacion: input.command.tipoRelacion,
             esPrincipal: input.command.esPrincipal,
-            documentoBaseId: input.command.documentoBaseId ?? null,
-            grupoFacturaId: input.command.grupoFacturaId ?? null,
+            documentoBaseId: baseOrigen,
+            grupoFacturaId: grupoOrigen,
             cargaOperacionId: input.operacion.id,
           })}::jsonb,
           ${storageProvider}::text,
@@ -336,12 +367,12 @@ export class CargaSeguraPersistence {
           NULL,
           1,
           true,
-          ${input.command.workspaceId}::integer,
+          ${origen.workspaceId}::integer,
           ${input.command.empresaCodigo}::text,
           ${input.command.clienteDestinoId ?? null}::integer,
           ${expedienteId ?? null}::bigint,
           ${input.operacion.id}::bigint,
-          ${input.command.actorId}::integer
+          ${origen.actorId}::integer
         )
         RETURNING id
       `;
@@ -386,13 +417,13 @@ export class CargaSeguraPersistence {
           ${eventKey}::text,
           1,
           ${input.operacion.id}::bigint,
-          ${input.command.workspaceId}::integer,
+          ${origen.workspaceId}::integer,
           ${input.command.empresaCodigo}::text,
           ${input.command.clienteDestinoId ?? null}::integer,
           ${expedienteId ?? null}::bigint,
           ${documentoId}::integer,
           ${archivoId}::integer,
-          ${input.command.actorId}::integer,
+          ${origen.actorId}::integer,
           'archivo.subido',
           'documento',
           ${String(documentoId)}::text,
@@ -400,23 +431,23 @@ export class CargaSeguraPersistence {
           ${
             input.command.correlationId ?? input.command.requestId ?? null
           }::text,
-          ${input.command.idempotencyKey}::text,
+          ${origen.idempotencyKey}::text,
           ${JSON.stringify({
             operacionId: input.operacion.id,
             documentoId,
             archivoId,
             expedienteId,
-            documentoBaseId: input.command.documentoBaseId ?? null,
-            grupoFacturaId: input.command.grupoFacturaId ?? null,
-            workspaceId: input.command.workspaceId,
+            documentoBaseId: baseOrigen,
+            grupoFacturaId: grupoOrigen,
+            workspaceId: origen.workspaceId,
             empresaCodigo: input.command.empresaCodigo,
             clienteDestinoId: input.command.clienteDestinoId,
-            actorId: input.command.actorId,
+            actorId: origen.actorId,
             canalIngreso: input.command.canalIngreso,
             tipoDocumental: input.command.tipoDocumental,
             tipoRelacion: input.command.tipoRelacion,
             esPrincipal: input.command.esPrincipal,
-            nombreArchivo: input.command.nombreArchivo,
+            nombreArchivo: origen.nombreArchivo,
             contentType: input.command.contentType,
             tamanoBytes: input.command.tamanoBytes,
             hashSha256: input.operacion.hashSha256,
@@ -428,7 +459,7 @@ export class CargaSeguraPersistence {
             requestId: input.command.requestId,
             correlationId:
               input.command.correlationId ?? input.command.requestId,
-            idempotencyKey: input.command.idempotencyKey,
+            idempotencyKey: origen.idempotencyKey,
             eventoVersion: 1,
           })}::jsonb,
           'pendiente'
@@ -447,7 +478,8 @@ export class CargaSeguraPersistence {
           requiere_reconciliacion = false,
           error_codigo = NULL,
           error_detalle = NULL,
-          metadata = CASE WHEN ${fence?.fencingToken ?? null}::text IS NULL THEN metadata
+          metadata = CASE WHEN ${fence?.fencingToken ?? null}::text IS NULL
+            OR nm_equivalencia_almacen IS NOT NULL THEN metadata
             ELSE jsonb_set(metadata, '{r2RecoveryV1}',
               (metadata->'r2RecoveryV1') || jsonb_build_object('phase', 'COMPLETED'), false) END
         WHERE id =
@@ -489,6 +521,7 @@ export class CargaSeguraPersistence {
     operacion: QueryRow,
     input: CargaSeguraPersistenciaInput,
   ): void {
+    const origen=input.identidadOriginal ?? input.command;
     const mismatches: Record<
       string,
       {
@@ -520,7 +553,7 @@ export class CargaSeguraPersistence {
       }
     };
 
-    compare('workspaceId', operacion.workspace_id, input.command.workspaceId);
+    compare('workspaceId', operacion.workspace_id, origen.workspaceId);
     compare(
       'empresaCodigo',
       operacion.empresa_codigo,
@@ -536,11 +569,11 @@ export class CargaSeguraPersistence {
       operacion.expediente_id,
       input.command.expedienteId,
     );
-    compare('actorId', operacion.actor_id, input.command.actorId);
+    compare('actorId', operacion.actor_id, origen.actorId);
     compare(
       'idempotencyKey',
       operacion.idempotency_key,
-      input.command.idempotencyKey,
+      origen.idempotencyKey,
     );
     compare(
       'canalIngreso',
@@ -550,7 +583,7 @@ export class CargaSeguraPersistence {
     compare(
       'nombreArchivo',
       operacion.nombre_archivo_original,
-      input.command.nombreArchivo,
+      origen.nombreArchivo,
     );
     compare('contentType', operacion.content_type, input.command.contentType);
     compare('tamanoBytes', operacion.tamano_bytes, input.command.tamanoBytes);

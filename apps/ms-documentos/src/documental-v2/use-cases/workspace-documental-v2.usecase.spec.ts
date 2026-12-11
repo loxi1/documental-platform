@@ -85,6 +85,7 @@ describe('WorkspaceDocumentalV2UseCase', () => {
     listarPorDocumentoOperativoPrincipal: jest.fn(),
   };
   const grupoFacturaDocumentos = {
+    listarRelacionesGuiaNi: jest.fn(),
     buscarActivoPorDocumentoId: jest.fn(),
     listarPorGrupoFactura: jest.fn(),
   };
@@ -96,6 +97,7 @@ describe('WorkspaceDocumentalV2UseCase', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    grupoFacturaDocumentos.listarRelacionesGuiaNi.mockResolvedValue([]);
 
     documentosOperativos.listarActivosPorContenedorOperativoId.mockResolvedValue([]);
     documentosExistentes.buscarPorId.mockResolvedValue(null);
@@ -673,6 +675,254 @@ describe('WorkspaceDocumentalV2UseCase', () => {
 
   it('rechaza expedienteId inválido', async () => {
     await expect(useCase.construirDesdeExpedienteV1(0)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  describe('recepciones durables sin factura', () => {
+    function preparar(fase: string | null, principalGrupo = 20) {
+      adapter.construirVistaV2DesdeExpedienteV1.mockResolvedValue({...compatibilidadBase,gruposFactura:[],documentosOperativosPrincipales:[]});
+      contenedores.buscarPorClave.mockResolvedValue({id:10,expedienteV1Id:41,empresaCodigo:'BBTI'});
+      documentosOperativos.listarActivosPorContenedorOperativoId.mockResolvedValue([{id:20,documentoId:1,contenedorOperativoId:10,tipoPrincipal:'OC',esPrincipalActivo:true,estado:'activo'}]);
+      gruposFactura.listarPorDocumentoOperativoPrincipal.mockResolvedValue([{id:30,documentoOperativoPrincipalId:principalGrupo,facturaDocumentoId:null,origenObligacion:'FACTURA',estado:'pendiente_revision',nmFase:fase,metadata:{}}]);
+    }
+    it.each(['RESERVADA','SIN_FACTURA'])('proyecta %s por grupo sin inventar factura', async fase => {
+      preparar(fase);
+      const result=await useCase.construirDesdeExpedienteV1(41);
+      expect(result.gruposFactura).toHaveLength(1);
+      expect(result.gruposFactura[0].vista.facturaDocumentoId).toBeNull();
+      expect(result.gruposFactura[0].vista.metadata.nmFase).toBe(fase);
+      expect(documentosExistentes.buscarPorId).not.toHaveBeenCalledWith(0);
+    });
+    it('no adopta grupos legacy sin contrato', async () => {
+      preparar(null);expect((await useCase.construirDesdeExpedienteV1(41)).gruposFactura).toHaveLength(0);
+    });
+    it('no proyecta una recepción de otro principal', async () => {
+      preparar('SIN_FACTURA',999);expect((await useCase.construirDesdeExpedienteV1(41)).gruposFactura).toHaveLength(0);
+    });
+  });
+
+  describe('integridad de pertenencias NM por grupo', () => {
+    const pertenencia = (
+      id: number,
+      grupoFacturaId: number,
+      documentoId = 70,
+      tipoRelacion = 'adjunto_guia',
+    ) => ({
+      id,
+      grupoFacturaId,
+      documentoId,
+      tipoRelacion,
+      estado: 'activo',
+      metadata: {},
+    });
+
+    const compatibilidad = (
+      documentoId: number,
+      persistido: any = null,
+      tipoRelacion = 'adjunto_guia',
+    ) => ({
+      vista: {
+        documentoId,
+        tipoRelacion,
+        estado: 'activo',
+        metadata: {},
+        origen: {
+          modelo: 'V1',
+          expedienteId: 41,
+          modo: 'lectura',
+        },
+      },
+      persistido,
+      estadoPersistencia: persistido
+        ? 'persistido'
+        : 'no_persistido',
+    });
+
+    const resolver = (grupoId: number, documentos: any[]) =>
+      (useCase as any).mapGrupoFacturaDocumentosPersistidos(
+        grupoId,
+        documentos,
+        41,
+      );
+
+    it('conserva la pertenencia exacta de una Guia compartida entre dos grupos', async () => {
+      const a = pertenencia(80, 30);
+      const b = pertenencia(81, 31);
+
+      grupoFacturaDocumentos.listarPorGrupoFactura
+        .mockImplementation(async (id: number) =>
+          id === 30 ? [a] : id === 31 ? [b] : [],
+        );
+
+      const resultadoA = await resolver(30, [
+        compatibilidad(70, a),
+      ]);
+
+      const resultadoB = await resolver(31, [
+        compatibilidad(70, a),
+      ]);
+
+      expect(resultadoA).toHaveLength(1);
+      expect(resultadoB).toHaveLength(1);
+
+      expect(resultadoA[0].persistido.id).toBe(80);
+      expect(resultadoB[0].persistido.id).toBe(81);
+
+      expect(resultadoA[0].vista.documentoId).toBe(70);
+      expect(resultadoB[0].vista.documentoId).toBe(70);
+
+      expect(
+        resultadoB[0].vista.metadata.compatibilidad.grupoFacturaId,
+      ).toBe(31);
+    });
+
+    it('no acredita una pertenencia ajena sin fila propia', async () => {
+      grupoFacturaDocumentos.listarPorGrupoFactura
+        .mockResolvedValue([]);
+
+      const resultado = await resolver(31, [
+        compatibilidad(70, pertenencia(80, 30)),
+      ]);
+
+      expect(resultado).toEqual([]);
+    });
+
+    it('preserva una NI historica independiente sin inventar pertenencia', async () => {
+      grupoFacturaDocumentos.listarPorGrupoFactura
+        .mockResolvedValue([pertenencia(80, 30)]);
+
+      const historica = compatibilidad(
+        71,
+        null,
+        'adjunto_nota_ingreso',
+      );
+
+      const resultado = await resolver(30, [historica]);
+
+      expect(resultado).toHaveLength(2);
+      expect(resultado.find(
+        (d: any) => d.vista.documentoId === 71,
+      )).toEqual(historica);
+    });
+
+    it('deduplica compatibilidad sin pertenencia cuando existe fila exacta', async () => {
+      grupoFacturaDocumentos.listarPorGrupoFactura
+        .mockResolvedValue([pertenencia(80, 30)]);
+
+      const resultado = await resolver(30, [
+        compatibilidad(70),
+      ]);
+
+      expect(resultado).toHaveLength(1);
+      expect(resultado[0].persistido.id).toBe(80);
+    });
+
+    it('incorpora documentos persistidos ausentes en compatibilidad', async () => {
+      grupoFacturaDocumentos.listarPorGrupoFactura
+        .mockResolvedValue([pertenencia(80, 30)]);
+
+      const resultado = await resolver(30, []);
+
+      expect(resultado).toHaveLength(1);
+      expect(resultado[0].vista.documentoId).toBe(70);
+      expect(resultado[0].persistido.grupoFacturaId).toBe(30);
+    });
+
+    it('no resucita membresías anuladas mediante compatibilidad ni altera el historial recibido', async () => {
+      const historia = [{...pertenencia(369,316,853),estado:'anulado'},
+        {...pertenencia(370,316,854,'adjunto_nota_ingreso'),estado:'anulado'},pertenencia(373,316,855)];
+      const original = JSON.stringify(historia);
+      grupoFacturaDocumentos.listarPorGrupoFactura.mockResolvedValue(historia);
+      const resultado = await resolver(316,[compatibilidad(853),compatibilidad(854,null,'adjunto_nota_ingreso')]);
+      expect(resultado.map((d:any)=>d.vista.documentoId)).toEqual([855]);
+      expect(JSON.stringify(historia)).toBe(original);
+      expect(documentosExistentes.buscarPorId.mock.calls.flat()).not.toContain(853);
+    });
+
+    it('donante sin miembros activos no recupera documentos desde fallback legacy', async () => {
+      grupoFacturaDocumentos.listarPorGrupoFactura.mockResolvedValue([{...pertenencia(369,316,853),estado:'anulado'}]);
+      expect(await resolver(316,[compatibilidad(853)])).toEqual([]);
+      const anulada=compatibilidad(72);anulada.vista.estado='anulado';
+      expect(await (useCase as any).mapGrupoFacturaDocumentosPersistidos(null,[anulada],41)).toEqual([]);
+    });
+
+    it('proyecta 315/316/317 con Guía compartida y NI canónica, sin exponer 369/370', async () => {
+      const historia:any = {315:[pertenencia(367,315,851),pertenencia(368,315,852,'adjunto_nota_ingreso')],
+        316:[{...pertenencia(369,316,853),estado:'anulado'},{...pertenencia(370,316,854,'adjunto_nota_ingreso'),estado:'anulado'},pertenencia(373,316,855)],
+        317:[pertenencia(371,317,855),pertenencia(372,317,856,'adjunto_nota_ingreso'),pertenencia(374,317,853)]};
+      grupoFacturaDocumentos.listarPorGrupoFactura.mockImplementation(async(id:number)=>historia[id]);
+      const grupos:any[]=[];
+      for(const id of [315,316,317])grupos.push({persistido:{id},documentos:await resolver(id,[])});
+      const arista=(g:number,guia:number,miembro:number,ni:number,rel:number)=>({grupoFacturaId:g,guiaDocumentoId:guia,guiaGrupoFacturaDocumentoId:miembro,
+        relacionGuiaNiId:rel,estado:'EXPLICITA',documento:{documentoId:ni,tipoDocumental:'NOTA_INGRESO',estado:'confirmado'}});
+      grupoFacturaDocumentos.listarRelacionesGuiaNi.mockResolvedValue([arista(315,851,367,852,28),arista(316,855,373,856,30),arista(317,853,374,854,29),arista(317,855,371,856,30)]);
+      await (useCase as any).proyectarRelacionesGuiaNi(grupos,{expedienteId:5,empresa:'BBTEC',clienteDestinoId:1});
+      expect(grupos.map(g=>g.documentos.map((d:any)=>d.vista.documentoId).sort())).toEqual([[851,852],[855,856],[853,854,855,856]]);
+      expect(grupos[1].documentos.find((d:any)=>d.vista.documentoId===856).persistido).toBeNull();
+      expect(historia[316]).toHaveLength(3);
+    });
+
+    it('conserva metadata persistida y metadata documental institucional', async () => {
+      grupoFacturaDocumentos.listarPorGrupoFactura
+        .mockResolvedValue([{
+          ...pertenencia(80, 30),
+          metadata: { testigoPersistido: 'CONSERVAR' },
+        }]);
+
+      documentosExistentes.buscarPorId.mockResolvedValue({
+        id: 70,
+        tipoDocumental: 'GUIA_REMISION',
+        serie: 'EG07',
+        numero: '00006843',
+        estado: 'confirmado',
+        metadata: {},
+      });
+
+      const resultado = await resolver(30, []);
+
+      expect(resultado[0].vista.metadata.testigoPersistido)
+        .toBe('CONSERVAR');
+
+      expect(
+        resultado[0].vista.metadata.compatibilidad,
+      ).toMatchObject({
+        grupoFacturaDocumentoId: 80,
+        grupoFacturaId: 30,
+        documentoV1: expect.any(Object),
+      });
+
+      expect(documentosExistentes.buscarPorId)
+        .toHaveBeenCalledWith(70);
+    });
+  });
+
+  describe('proyección conjunta explícita Guía–NI', () => {
+    const relacion = { grupoFacturaId: 30, guiaDocumentoId: 70, guiaGrupoFacturaDocumentoId: 80,
+      relacionGuiaNiId: 90, estado: 'EXPLICITA', documento: { documentoId: 71, archivoId: 72, tipoDocumental: 'NOTA_INGRESO' } };
+    const grupo = (id: number) => ({ persistido: { id }, documentos: [] });
+    it('proyecta la misma NI en cada grupo, sin pertenencia física inventada ni N+1', async () => {
+      grupoFacturaDocumentos.listarRelacionesGuiaNi.mockResolvedValue([relacion,{...relacion,grupoFacturaId:31}]);
+      const grupos:any[]=[grupo(30),grupo(31)];
+      await (useCase as any).proyectarRelacionesGuiaNi(grupos,{expedienteId:41,empresa:'BBTI',clienteDestinoId:2});
+      expect(grupoFacturaDocumentos.listarRelacionesGuiaNi).toHaveBeenCalledTimes(1);
+      expect(grupoFacturaDocumentos.listarRelacionesGuiaNi).toHaveBeenCalledWith({grupoIds:[30,31],expedienteId:41,empresa:'BBTI',clienteDestinoId:2});
+      for(const g of grupos){expect(g.documentos).toHaveLength(1);expect(g.documentos[0].persistido).toBeNull();expect(g.documentos[0].vista.metadata.compatibilidad.grupoFacturaDocumentoId).toBeNull();expect(g.documentos[0].vista.documentoId).toBe(71);}
+      expect(documentosExistentes.buscarPorId).not.toHaveBeenCalled();
+    });
+    it('deduplica NI directa y no infiere parejas históricas', async () => {
+      grupoFacturaDocumentos.listarRelacionesGuiaNi.mockResolvedValue([relacion,{...relacion,guiaDocumentoId:99,estado:'NO_ACREDITADA',documento:null}]);
+      const grupos:any[]=[{...grupo(30),documentos:[{vista:{documentoId:71},persistido:{id:1}}]}];
+      await (useCase as any).proyectarRelacionesGuiaNi(grupos,{expedienteId:41,empresa:'BBTI',clienteDestinoId:2});
+      expect(grupos[0].documentos).toHaveLength(1);expect(grupos[0].relacionesGuiaNi[1].estado).toBe('NO_ACREDITADA');
+    });
+    it('distingue inconsistencia de ausencia y propaga consultas incompletas', async () => {
+      grupoFacturaDocumentos.listarRelacionesGuiaNi.mockResolvedValue([{...relacion,estado:'INCONSISTENTE',documento:null}]);
+      const grupos:any[]=[grupo(30)];
+      const context={expedienteId:41,empresa:'BBTI',clienteDestinoId:2};
+      await (useCase as any).proyectarRelacionesGuiaNi(grupos,context);
+      expect(grupos[0].documentos).toEqual([]);expect(grupos[0].relacionesGuiaNi[0].estado).toBe('INCONSISTENTE');
+      grupoFacturaDocumentos.listarRelacionesGuiaNi.mockRejectedValue(new Error('DB_UNAVAILABLE'));
+      await expect((useCase as any).proyectarRelacionesGuiaNi([grupo(30)],context)).rejects.toThrow('DB_UNAVAILABLE');
+    });
   });
 
 });

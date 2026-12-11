@@ -1,3 +1,10 @@
+jest.mock('@documental/database',()=>{
+  const tx=jest.fn(async(strings:TemplateStringsArray,...values:unknown[])=>{
+    if(strings.join('?').includes('JOIN documentos.obligaciones_snapshot'))return[{id:values[0]}];
+    throw new Error('Unexpected SQL in correspondence unit fixture');
+  });
+  return{sql:Object.assign(tx,{begin:jest.fn(async(work:any)=>work(tx))})};
+});
 import { ConflictException } from '@nestjs/common';
 
 jest.mock('../contenedor-operativo.repository', () => ({}));
@@ -95,6 +102,8 @@ function buildUseCase(options?: {
     metadata: {},
   };
   const grupoFacturaDocumentos = {
+    buscarActivoPorGrupoDocumentoRelacion: jest.fn().mockResolvedValue(null),
+    guiaCompartible: jest.fn().mockResolvedValue(false),
     buscarActivoPorDocumentoId: jest
       .fn()
       .mockResolvedValue(options?.existente ?? null),
@@ -237,7 +246,7 @@ describe('AsociarDocumentoGrupoFacturaV2UseCase - correspondencia financiera', (
           asociacionCreada: true,
         }),
       }),
-      undefined,
+      expect.any(Function),
     );
   });
 
@@ -279,7 +288,7 @@ describe('AsociarDocumentoGrupoFacturaV2UseCase - correspondencia financiera', (
           asociacionCreada: false,
         }),
       }),
-      undefined,
+      expect.any(Function),
     );
   });
 
@@ -343,7 +352,7 @@ describe('AsociarDocumentoGrupoFacturaV2UseCase - correspondencia financiera', (
           asociacionCreada: true,
         }),
       }),
-      undefined,
+      expect.any(Function),
     );
   });
 
@@ -361,7 +370,7 @@ describe('AsociarDocumentoGrupoFacturaV2UseCase - correspondencia financiera', (
         facturaDocumentoId: 26,
         pagoDocumentoId: 29,
       },
-      undefined,
+      expect.any(Function),
     );
     expect(ctx.grupoFacturaDocumentos.crear).not.toHaveBeenCalled();
   });
@@ -410,7 +419,7 @@ describe('AsociarDocumentoGrupoFacturaV2UseCase - correspondencia financiera', (
     const result = await ctx.useCase.execute(ctx.input);
 
     expect(ctx.grupoFacturaDocumentos.sumarMontoTransferenciasActivas)
-      .toHaveBeenCalledWith(4, undefined);
+      .toHaveBeenCalledWith(4, expect.any(Function));
     expect(ctx.grupoFacturaDocumentos.crear).toHaveBeenCalledTimes(1);
     expect(result.documentoGrupoFactura?.id).toBe(80);
   });
@@ -503,8 +512,8 @@ describe('AsociarDocumentoGrupoFacturaV2UseCase - correspondencia financiera', (
 
       const result = await ctx.useCase.execute(ctx.input);
 
-      expect(ctx.documentos.buscarPorId).toHaveBeenCalledWith(29, undefined);
-      expect(ctx.documentos.buscarPorId).toHaveBeenCalledWith(443, undefined);
+      expect(ctx.documentos.buscarPorId).toHaveBeenCalledWith(29, expect.any(Function));
+      expect(ctx.documentos.buscarPorId).toHaveBeenCalledWith(443, expect.any(Function));
       expect(ctx.evaluarCorrespondencia.execute).not.toHaveBeenCalled();
       expect(ctx.grupoFacturaDocumentos.crear).toHaveBeenCalledTimes(1);
       expect(result.documentoGrupoFactura?.grupoFacturaId).toBe(116);
@@ -522,7 +531,7 @@ describe('AsociarDocumentoGrupoFacturaV2UseCase - correspondencia financiera', (
       expect(ctx.grupoFacturaDocumentos.crear).toHaveBeenCalledTimes(1);
       expect(result.correspondencia).toBeUndefined();
       expect(ctx.grupoFacturaDocumentos.sumarMontoTransferenciasActivas)
-        .toHaveBeenCalledWith(116, undefined);
+        .toHaveBeenCalledWith(116, expect.any(Function));
     });
 
     it('R2-03 OP con moneda incompatible exige decisión y no crea vínculo ordinario', async () => {
@@ -633,7 +642,7 @@ describe('AsociarDocumentoGrupoFacturaV2UseCase - correspondencia financiera', (
       await ctx.useCase.execute(ctx.input);
 
       expect(ctx.grupoFacturaDocumentos.sumarMontoTransferenciasActivas)
-        .toHaveBeenCalledWith(116, undefined);
+        .toHaveBeenCalledWith(116, expect.any(Function));
       expect(ctx.grupoFacturaDocumentos.crear).toHaveBeenCalledTimes(1);
       expect(ctx.grupoFacturaDocumentos.crear.mock.calls[0][0].grupoFacturaId)
         .toBe(116);
@@ -727,7 +736,7 @@ describe('AsociarDocumentoGrupoFacturaV2UseCase - correspondencia financiera', (
               asociacionCreada: true,
             }),
           }),
-          undefined,
+          expect.any(Function),
         );
     });
 

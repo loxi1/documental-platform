@@ -6,7 +6,7 @@ const ts = require('typescript');
 const path = `${__dirname}/AlmacenExpedienteEditor.tsx`;
 const text = fs.readFileSync(path, 'utf8');
 const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const names = ['abrirRecuperacionAlmacen','guardarRecuperacionAlmacen','agregarVersionRecuperacionAlmacen','refrescarRecuperacionAlmacen','contextoRecuperacionVigente','agregarDuplicadoComoVersion','resolverVersionAntiguaAlmacen','isArchivoVersionOperativa'];
+const names = ['abrirRecuperacionAlmacen','guardarRecuperacionAlmacen','agregarVersionRecuperacionAlmacen','refrescarRecuperacionAlmacen','contextoRecuperacionVigente','agregarDuplicadoComoVersion','resolverVersionAntiguaAlmacen','isArchivoVersionOperativa','confirmarVersionDocumentoExistente'];
 const functions = [];
 function visit(n) { if (ts.isFunctionDeclaration(n) && names.includes(n.name?.text)) functions.push(n.getText(source)); ts.forEachChild(n,visit); }
 visit(source);
@@ -139,10 +139,29 @@ test('FACTURA: timeout después del commit reconcilia ambas listas, historial y 
   assert.equal((await context.getDocumentoArchivos()).data.filter(a => context.isArchivoVersionOperativa(a, 'FACTURA')).length, 2);
   assert.equal(calls.confirm + calls.save, 0);
 });
-test('contador FACTURA incluye original subido, excluye candidatos y conserva regla GUIA', () => {
+test('contador documental incluye originales confirmados y excluye candidatas de Factura/Guía', () => {
   const { context } = setup();
   assert.equal(context.isArchivoVersionOperativa({ estado:'subido',tipo_version:'original' }, 'FACTURA'), true);
   assert.equal(context.isArchivoVersionOperativa({ estado:'subido',tipo_version:null,origen_archivo:'upload_version_candidata' }, 'FACTURA'), false);
-  assert.equal(context.isArchivoVersionOperativa({ estado:'subido',tipo_version:'original' }, 'GUIA_REMISION'), false);
+  assert.equal(context.isArchivoVersionOperativa({ estado:'subido',tipo_version:'original' }, 'GUIA_REMISION'), true);
   assert.equal(context.isArchivoVersionOperativa({ estado:'anulado',tipo_version:'original' }, 'FACTURA'), false);
+});
+
+test('Guía compartida: dos Facturas no alteran sus cuatro versiones documentales',()=>{
+ const {context}=setup();const facturas=[309,310];
+ const archivos=[{id:775,estado:'subido',tipo_version:'original',version:1},
+ ...[2,3,4].map(version=>({id:778+version,estado:'activo',tipo_version:'escaneado',version})),
+ {id:999,estado:'subido',tipo_version:null,origen_archivo:'upload_version_candidata',version:1}];
+ assert.equal(facturas.length,2);
+ assert.equal(archivos.filter(a=>context.isArchivoVersionOperativa(a,'GUIA_REMISION')).length,4);
+ assert.match(text,/almacen-documento-versiones-contador", String\(documentoId\)/);
+ assert.match(text,/almacen-documento-versiones-contador", String\(documentoIdDestino\)/);
+});
+
+test('confirmación exitosa invalida el contador del documento maestro con identidad canónica',async()=>{
+ const {context,calls}=setup();context.versionDocumentoDestinoId=828;context.archivoIdModal=789;
+ await context.confirmarVersionDocumentoExistente();
+ assert.equal(calls.version.length,1);assert.equal(calls.version[0][0],828);assert.equal(calls.version[0][1],789);
+ assert.ok(calls.query.some(key=>key[0]==='almacen-documento-versiones-contador'&&key[1]==='828'));
+ assert.deepEqual(calls.open,[false]);
 });

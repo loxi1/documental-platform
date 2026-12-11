@@ -1,5 +1,6 @@
 import { hasFinanzasWorkspaceAccess } from '../common/finanzas-workspace-access';
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -1200,6 +1201,9 @@ export class DocumentosGatewayController {
     if (validatedBody.grupoFacturaId !== null) {
       form.append('grupoFacturaId', String(validatedBody.grupoFacturaId));
     }
+    for (const field of ['guiaDocumentoId','recepcionIntencion','aperturaClave'] as const) {
+      if (validatedBody[field] != null) form.append(field,String(validatedBody[field]));
+    }
     form.append('tipoDocumental', validatedBody.tipoDocumental);
 
     if (validatedBody.tipoRelacion) {
@@ -1961,6 +1965,17 @@ export class DocumentosGatewayController {
     this.assertAnyActionPermitida(contexto, ['documentos.confirmar_ocr', 'ocr.confirmar'], 'regularizar archivado');
     await this.assertSecureUploadExpedienteScope(Number(id), contexto, requestId);
     return this.proxy({method:'POST',path:`/documentos/archivado/expedientes/${Number(id)}/regularizar`,authorization:auth,requestId});
+  }
+
+  @Post('archivado/expedientes/:expedienteId/distribuciones/:distribucionId/procesar')
+  async procesarDistribucionArchivado(@Param('expedienteId') id:string,@Param('distribucionId') distribucionId:string,
+    @Headers('authorization') auth?:string,@Headers(REQUEST_ID_HEADER) requestId?:string){
+    const contexto=await this.validateAuthorization(auth);
+    this.assertAnyActionPermitida(contexto,['documentos.confirmar_ocr','ocr.confirmar'],'procesar distribución documental');
+    await this.assertSecureUploadExpedienteScope(Number(id),contexto,requestId);
+    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(distribucionId))
+      throw new BadRequestException('NM_DISTRIBUCION_ID_INVALIDO');
+    return this.proxy({method:'POST',path:`/documentos/archivado/expedientes/${Number(id)}/distribuciones/${distribucionId}/procesar`,authorization:auth,requestId});
   }
 
   // A short-lived purpose-bound capability is validated by MS Documentos, as with signed R2 previews.

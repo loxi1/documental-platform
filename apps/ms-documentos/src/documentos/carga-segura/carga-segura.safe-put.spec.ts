@@ -20,7 +20,14 @@ describe('safe definitive transfer (no provider access)',()=>{
    }
    throw Error('Unexpected command: COPY/DELETE forbidden');
   });
-  adapter=new R2CargaSeguraStorage({} as any);(adapter as any).client={send};
+  const config={
+   get:jest.fn((key:string)=>{
+    if(key==='R2_NAS_ARCHIVE_ENABLED')return 'false';
+    throw new Error(`Unexpected config key: ${key}`);
+   }),
+  };
+  adapter=new R2CargaSeguraStorage(config as any);
+  (adapter as any).client={send};
  });
  it('streams via disk, conditionally creates and verifies actual destination bytes',async()=>{
   await adapter.copyObject(input);expect(objects.get(input.destinationKey).bytes).toEqual(bytes);
