@@ -4424,3 +4424,21 @@ Se conserva matriz O01–O15 y decisiones D1=B,D2=PASS. O01 riesgo funcional ace
 Validaciones G2 se reutilizan sin campañas nuevas. Staging por inventario, verificación del índice/diff-check y checksums de promoción sí corresponden a G3. Se preparará delta para actualización posterior de la colección R3 baseline02/12, sin editar manuales ni directorios históricos y sin crear cierre G4 anticipado.
 
 Expediente operativo: `/home/loxi1/bbti-evidence/mse34/g3-integrated-promotion-r1-20261211T213627Z`. Integración/push/constructor/workflow/digests pendientes de sus operaciones y recibos verificables. PRODUCTION=UNCHANGED.
+
+
+## G3 — Publicación integrada acreditada — 11/12/2026
+
+SOURCE funcional `f8cfc005a979531cb7565d0b47073641e7fd8268`; constructor Enterprise `a018358331b2af6dbaf384793ed762320ccf2e86`. Workflow institucional build-images.yml: [run48882338102](https://github.com/BBTI-SAC/documental-platform-bbti-prod/actions/runs/48882338102), attempt1, workflow_dispatch, SUCCESS; cuatro pasos build/push SUCCESS y cuatro índices/configuraciones consultados en GHCR.
+
+|Componente|Índice OCI|Manifest linux/amd64|
+|---|---|---|
+|api-gateway|`sha256:5d6f3f809fd3db6fcd519e1df18f7d999e697ea4e7b7abb0be58eb8a50d14087`|`sha256:e5c960563737cc665c5e7aac30fed0e9bf9acd5e1c44294b44dfff061c2e5d08`|
+|ms-auth|`sha256:b779bfd9d63705b5f47089953cbc6c1f28f03c2bbea6affbdf9e2be709f789e0`|`sha256:0a14aff7e01643ec8fcd39c515fb2a7e282c858a1675de5c4019e554c093319d`|
+|ms-documentos|`sha256:c11211c07e4683b71945bfe8736d6e4b2ecb2a7c9dbf8dfbce9a51f42d8cf2ce`|`sha256:6957543b3bca98d7b17c3eb98eac70680aefe2ae497574c4b91bd70f6b39c083`|
+|web-admin|`sha256:9b1c874fcbae18f0ec7afde23715f1cad13a2c8aa9aa8893825afde60b51eb25`|`sha256:7dd5338336fab4250ec8782b9b80f282662b1053fc4774bc58fce9e9090a7677`|
+
+Referencia canónica: ghcr.io/bbti-sac/documental-platform-bbti-prod/COMPONENTE@DIGEST_OCI; los manifiestos linux/amd64 fueron contrastados con su configuración real. No se emplea latest como identidad de release.
+
+Preparación prioritaria custodiada en `/home/loxi1/bbti-evidence/mse34/g3-integrated-promotion-r1-20261211T213627Z`: runbook manual G3/G4, comandos READ_ONLY y runner institucional, siete SHA256, precondiciones, backup PG18, recuperación y GO/NO_GO. Sintaxis de los tres bloques Node comprobada offline; SQL de pre/postcheck preparado, NO ejecutado en PROD. No se acredita preflight actual RDS, privilegio instalador, duración ni backup nuevo. SQL0030–0036 y manifest inmutables.
+
+G3 alcanza publicación integrada; disposición final corresponde a MSE3.4. G4, migraciones productivas y despliegue EC2 NO autorizados. Producción sin cambios. O01/O02 riesgos aceptados, O04/O05 observaciones y regularización histórica diferida preservados. Los tres harnesses DEV permanecen sólo en SOURCE, sin ejecución automática. Esta adenda documental no cambia el constructor ni requiere otro workflow.
