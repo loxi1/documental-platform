@@ -160,3 +160,12 @@ Publicación/commit SOURCE, promoción/commit/push Enterprise, GHCR integral y d
 Tras autorización:SOURCE→Enterprise preservando historias/adaptaciones→un workflow build-images.yml main/all→cuatro imágenes OCI/runnable linux/amd64→EC2 por digests; luego activación piloto exacta únicamente con protección/decisión y autorización de DELETE. No latest, gh CLI, build EC2, migración automática ni rollback ciego. Recuperación tras borrar debe conservar lectura NAS y estados 0026; no volver a un runtime dependiente del objeto R2 eliminado.
 
 Los procedimientos docs-only anteriores eran válidos para el cierre pendiente previo. No ejecutarlos sobre este incremento funcional ni usar sus inventarios/baselines como autorización actual. No publicar Enterprise antes de acreditar el nuevo SOURCE publicado. No inventar SHA/RunID/digests futuros. Reutilizar manuales R3, preservar 08 y transferir paquete tras validación MSE Actual; no indexación Bibliotecario supuesta.
+
+
+## Adenda propuesta — 14/12/2026 — OC/OS–Guía N:M post-deploy
+
+Esta adenda, preparada para revisión MSE3.4, complementa los estados históricos sin borrarlos. Tras aprobar e incorporar el delta, su estado fechado prevalece para este requerimiento. No autoriza ejecución, reparación, publicación ni cierre funcional por su lectura.
+
+SQL0030–0036 ya están aplicadas; un rollback de imágenes por sí solo no revierte reclamaciones, datos, propiedad física ni distribuciones. La compatibilidad del runtime anterior con las nuevas escrituras NI/P3 no está acreditada universalmente: no volver a imágenes viejas sin evaluación y autorización específica.
+
+La doble reserva22/24 no se corrige borrando filas, moviendo identidades permanentes o restaurando el backup del11/12 sobre cambios posteriores. Separar rollback transaccional, migraciones yaCOMMIT, recuperación de datos y release de aplicación. Conservar reservas/archivos y evidencia; no repair/DELETE/restore automático. [Estado canónico y respaldo](../31-governance/RELEASE_MANIFEST.md).

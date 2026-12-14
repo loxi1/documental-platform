@@ -4442,3 +4442,106 @@ Referencia canónica: ghcr.io/bbti-sac/documental-platform-bbti-prod/COMPONENTE@
 Preparación prioritaria custodiada en `/home/loxi1/bbti-evidence/mse34/g3-integrated-promotion-r1-20261211T213627Z`: runbook manual G3/G4, comandos READ_ONLY y runner institucional, siete SHA256, precondiciones, backup PG18, recuperación y GO/NO_GO. Sintaxis de los tres bloques Node comprobada offline; SQL de pre/postcheck preparado, NO ejecutado en PROD. No se acredita preflight actual RDS, privilegio instalador, duración ni backup nuevo. SQL0030–0036 y manifest inmutables.
 
 G3 alcanza publicación integrada; disposición final corresponde a MSE3.4. G4, migraciones productivas y despliegue EC2 NO autorizados. Producción sin cambios. O01/O02 riesgos aceptados, O04/O05 observaciones y regularización histórica diferida preservados. Los tres harnesses DEV permanecen sólo en SOURCE, sin ejecución automática. Esta adenda documental no cambia el constructor ni requiere otro workflow.
+
+
+## Adenda propuesta — 14/12/2026 — OC/OS–Guía N:M post-deploy
+
+Esta adenda, preparada para revisión MSE3.4, complementa los estados históricos sin borrarlos. Tras aprobar e incorporar el delta, su estado fechado prevalece para este requerimiento. No autoriza ejecución, reparación, publicación ni cierre funcional por su lectura.
+
+G1–G3 se preservan cerrados/consolidados con sus observaciones. `G4_TECHNICAL_DEPLOYMENT=PASS`; `G4_FUNCTIONAL_ACCEPTANCE=PENDING`. SQL0030–0036 están aplicadas y acreditadas, no pendientes de reejecución. Incidencias NI mantienen abierta la aceptación. Estado técnico de despliegue recibido del mandato actual, sin nueva inspección EC2.
+
+### Identidad del release desplegado y procedencia
+
+|Plano|Identidad acreditada|
+|---|---|
+|SOURCE funcional|`f8cfc005a979531cb7565d0b47073641e7fd8268`|
+|SOURCE documental anterior a esta propuesta|`fb8be0a1cce3192f40ae108df07df064ebd8b1cc`|
+|Enterprise constructor|`a018358331b2af6dbaf384793ed762320ccf2e86`|
+|Enterprise documental anterior a esta propuesta|`1fdaca869d5702b081b0ce21cf2b7668610b2601`|
+|GHCR|run48882338102, attempt1,4/4SUCCESS,linux/amd64|
+
+|Componente|ÍndiceOCI|Manifestlinux/amd64|
+|---|---|---|
+|api-gateway|`sha256:5d6f3f809fd3db6fcd519e1df18f7d999e697ea4e7b7abb0be58eb8a50d14087`|`sha256:e5c960563737cc665c5e7aac30fed0e9bf9acd5e1c44294b44dfff061c2e5d08`|
+|ms-auth|`sha256:b779bfd9d63705b5f47089953cbc6c1f28f03c2bbea6affbdf9e2be709f789e0`|`sha256:0a14aff7e01643ec8fcd39c515fb2a7e282c858a1675de5c4019e554c093319d`|
+|ms-documentos|`sha256:c11211c07e4683b71945bfe8736d6e4b2ecb2a7c9dbf8dfbce9a51f42d8cf2ce`|`sha256:6957543b3bca98d7b17c3eb98eac70680aefe2ae497574c4b91bd70f6b39c083`|
+|web-admin|`sha256:9b1c874fcbae18f0ec7afde23715f1cad13a2c8aa9aa8893825afde60b51eb25`|`sha256:7dd5338336fab4250ec8782b9b80f282662b1053fc4774bc58fce9e9090a7677`|
+
+Referencias de imágenes: `ghcr.io/bbti-sac/documental-platform-bbti-prod/COMPONENTE@DIGEST_OCI`; no latest. Digests recuperados del recibo GHCR verificado en G3, no reinspección del runtimeEC2. La denominación exacta del directorio de release/Compose efectivo y los IDs actuales de contenedores no fueron recuperados de un recibo local en esta consulta: no se inventan ni se trasladan desde releases anteriores. Despliegue técnico PASS comunicado por el mandato, funcional pendiente.
+
+### Migraciones y backup ejecutados — evidencia del11/12
+
+|Migración aplicada|SHA256 congelado|
+|---|---|
+|0030_oc_os_guia_nm.sql|`f2a9b4973077616b3db45c1910c3a92909700b6dda91c1bd39c2da3793b0f903`|
+|0031_nm_justificaciones_invoker.sql|`0ade996a655928658abde439f6a44f35c6781d2233216db4980b8b883fb831e5`|
+|0032_nm_admision_jsonb.sql|`e58e3553ee24e9f52b149099f790b05168d9d64a19636ac04a2976cf86e9ff95`|
+|0033_nm_validar_documento_alias_ni.sql|`1cdefd2610e7ef3e81af824b14664838f2caf846a27091558e0d54f0bb387be8`|
+|0034_nm_validar_reclamacion_alias_candidato.sql|`5ce387d5363bc315277b30b431215fa39fba0c0764050e2fa2b8e5d2b77845d7`|
+|0035_nm_crear_reclamacion_alias_antecedente.sql|`f58569e9e78a9df83e0aa97426b1dc4b2b20d8d242354164f40fa6707badfd77`|
+|0036_nm_admision_contextual_identidad_permanente.sql|`6d8b2b1dbad5b53951294e9d183a27f71cb95c725eb4e348bc16ecb8e344d190`|
+
+Runner institucional desde Enterprise local, target0036, exit0; inicio22:51:39.775Z/fin22:51:45.310Z. Postcheckexit0, RDSgestion_documental, ledger24 y siete checksums coincidentes; conciliación nominal DDL56/56 (17índices,27triggers,5tablas,7vistas), no certificación universal de todos los estados futuros. Evidencia histórica leída, no conexión RDS de esta edición. SQL aplicado y manifest no se modifican.
+
+Backup pre0030:1.236.482bytes, SHA256`197afac68a2e383d91f39533a114d2958728e67acacec417612dd2cf6bfe9d1f`, TOC/lectura completaPASS. Registro inicial catalogValidationPENDING complementado por BACKUP_CATALOG_RECONCILIATION.json146/146PASS; ambos originales preservados. No restauración productiva acreditada. Ese respaldo es del11/12, no un respaldo fresco para reparar datos del14/12 ni permiso para perder cambios posteriores.
+
+### Arquitectura y contratos
+
+Para documentos nativos el contrato se identifica por `nm_contrato` persistido, no por el nombre original ni por una bandera libre del cliente. OC/OS y recepciones tienen maestro versionado donde corresponde; Guía compartida conserva un único maestro documental y varias distribuciones contables justificadas. La NI se vincula a su Guía mediante relación canónica y no admite versiones. La recepción SIN_FACTURA conserva identidad propia sin inventar una Factura organizadora.
+
+Rutas maestras: `documentos/OC_OS/EMPRESA/...` y `documentos/RECEPCIONES/EMPRESA/...`, sin periodo contable (NULL). Distribución contable: `documentos/AAAA/MM/EMPRESA/...`, periodo derivado de la Factura y justificaciones del grupo; no recalcular el periodo maestro eligiendo una Factura arbitraria. Los literales exactos de nomenclatura y contratos siguen en SQL0030–0036 congelados y resolutores SOURCE; esta adenda no crea patrones nuevos.
+
+Reutilización: carga_operaciones/P3, reclamación, reserva durable, materialización antes del commit final, CAS, relación Guía–NI/consumo y planificación durables, ejecución NAS institucional postcommit. Disponibilidad NAS, finalización de trabajo y autorización DELETE son dimensiones separadas. Permanencia de propiedad física y evidencia aditiva no se omiten para recuperar un conflicto. TEMP/OCR y flujos legacy legítimos se preservan.
+
+### Incidencias y aceptación
+
+IncidenciaA: reconciliación sin cambios exige exclusión física del destino; PostgreSQL real reproduce `55P03 / NM_DESTINO_EN_OPERACION_EXTERNA`. IncidenciaB: la materialización anterior puede reservar un destino contable para un documento nativo; la posterior distribución N:M entra en conflicto con ese propietario permanente: `23505 / NM_DESTINO_PERTENECE_A_OTRA_IDENTIDAD`, reproducido con PostgreSQL real. Reserva22 productiva: propietarioARCHIVADO/CUSTODIA_CONTABLE/nm_contratofalse; reserva24: propietarioARCHIVADO/MAESTRO_RECEPCION/nm_contratotrue, según evidencia comunicada en mandato. Son identidades distintas: no fusionar, liberar ni borrar reservas.
+
+Se preservan las limitaciones: se acreditan por MSE3.4 dos POST al endpoint histórico `/api/v1/documentos/recuperacion-almacen/526/archivos/519/confirmar`, 11/12/2026 a18:24:34 y18:24:42 PET, ambos HTTP500/SQLSTATE23514. La creación de reserva22 coincide con la primera petición; no se dispone del nombre exacto de la restricción ni de los códigos originales de los dos409 posteriores. La colisión23505 fue reproducida enDEV; no se sustituye por ella el mensaje histórico no recuperado.
+
+### Observaciones O01–O15 preservadas
+
+|Observación|Estado conciliado|Evidencia y límites|
+|---|---|---|
+|O01|ACCEPTED_KNOWN_FUNCTIONAL_RISK|Ratificación MSE Actual comunicada en mandato actual y PO; supera HOLD institucional previo. Causa exacta no acreditada; no resuelto técnicamente. Custodia del pronunciamiento literal aún pendiente.|
+|O02|ACCEPTED_KNOWN_PERFORMANCE_LIMITATION|Ratificación institucional comunicada;40–46,5s observados, sin mejora técnica declarada. Continuidad BBTI_DOCUMENTAL_ASYNC_QUEUE_R1.|
+|O03|CLOSED_PASS|D2=PASS y aceptación visual ratificada expresamente por PO en mandato definitivo: Contabilidad OC003160/OC003212. Evidencia técnica previa preservada, sin repetir pruebas.|
+|O04|CLOSED_PASS_WITH_OBSERVATIONS|Adjudicación MSE3.4 del10/12 y aceptación visual PO OC003160/OC003212 comunicadas por PO en esta actuación. El checkpoint citado conserva O04=EVIDENCE_PENDING, sin pronunciamiento posterior separado. Contexto global sin Factura ancla o con múltiples grupos no completamente acreditado; no PASS integral de ese residual.|
+|O05|CLOSED_PASS_WITH_OBSERVATIONS|Cierre durable g2-o05-final-closure-r1-20261211T203249Z.857/858 NO_REPAIRED; clave raíz histórica sigue discrepante. No reabrir.|
+|O06|RESOLVED_OFFLINE_PRESERVED|Corrección de siete expectativas aprobadas,25 pruebas Documentos previas y artefactos del expediente; no se reejecutan ni se atribuyen a cambios funcionales.|
+|O07|RESOLVED_TECHNICAL_PRESERVED|40 pruebas/typecheck Gateway previos, fixtures AxiosHeaders; sin cambios nuevos o repetición.|
+|O08|CLOSED_PASS|Cierre g2-o08-final-closure-r1-20261211T200830Z, PO y snapshot final; relaciones y grupo compartido preservados.|
+|O09|CLOSED_PASS|Consolidación g2-o09-existing-evidence-consolidation-r1-20261211T203819Z, entrada FE09 aceptada y matriz original conciliada.|
+|O10|CLOSED_PASS|Estado ratificado expresamente por mandato actual. Se conserva el límite de los informes anteriores sobre V4/V5/V6 del mismo mes; no inventar una nueva prueba física multimes ni reabrir campaña.|
+|O11|PASS_PO_PRESERVED|«PASS visual NI» previo y tarjeta vacía NI posterior aceptada, checkpoint almacen-ni-empty-card-ux-r1-20261211T175103Z.|
+|O12|CLOSED_PASS|Mandato actual; builds finales previos y posteriores pertinentes: O08 Documentos/Web; O05 sólo Documentos. Sin código posterior en esta consolidación; no nuevo build requerido por documentación.|
+|O13|PASS_PO_HEADER_PRESERVED|Encabezado/layout C07 aceptados PO; no ampliar ese PASS a otros escenarios fuera de evidencia.|
+|O14|DEFERRED_POST_DEPLOY|BBTI_DOCUMENTAL_ASYNC_QUEUE_R1; validación transaccional y trabajo físico durable como problemas distintos. No implementado ni autorizado en esta actuación.|
+|O15|PASS_SOURCE_PACKAGING_PRESERVED|PACKAGING.md R3: manifest incluido y tres harnesses sólo SOURCE DEV, excluidos de runtime/autoejecución. No autoriza CI mutante ni promoción. Stashes preservados.|
+
+D1=B: regularización histórica Guía–NI diferida postdeploy, sin emparejamiento automático ni SP; D2=PASS ratificaO03. No inferir parejas desde co-membresías. O01/O02 aceptados institucionalmente, no resueltos; la custodia literal del pronunciamiento original continúa pendiente sin reabrir adjudicación. Estados deG3/G4noautorizados en recibosG2 y matriz antigua son fronteras históricas, superadas por autorizaciones posteriores, no vigentes para negar operaciones ya ejecutadas. Esta adenda no concede nuevas autorizaciones.
+
+Evidencia durable: `/home/loxi1/bbti-evidence/mse34/`, checkpoints G2definitivo211220Z, G3integrado213627Z, backupG4pre0030-20261211T224959Z, SQLG4-20261211T225138Z, NI-R1-20261211T235646Z y NI-R2-20261214T133358Z. Esta consolidación no repite consultas/pruebas ni acciones de aquellos expedientes.
+
+### Alcances separados — resolución D01
+
+A. **RECOVERY actual OC/OS–Guía N:M (G4):** defectos A/B, prevención del cruce legacy/nativo y tratamiento de reservas existentes sólo cuando se autorice expresamente. Esta actuación documental no inicia corrección ni autoriza tocar22/24 o reintentar361. La aceptación funcional del requerimiento actual continúa PENDING.
+B. **Siguiente requerimiento NORMAL de recuperación documental integral:** actuación distinta, pendiente y no iniciada. Su alcance y autorizaciones se definirán en su propio mandato; no se le trasladan por inferencia los defectos A/B, las reservas22/24 ni el cierre de esteG4.
+C. **BBTI_DOCUMENTAL_ASYNC_QUEUE_R1:** requerimiento independiente/diferido para los riesgos y limitaciones aceptados O01/O02/O14; no se implementa ni se absorbe en A o B.
+D. **Regularización histórica Guía–NI:** diferida conforme D1=B, sin emparejamiento automático, SP o ejecución masiva. No se activa por A, B o C.
+
+No fusionar expedientes ni anticipar autorizaciones. MSE3.4 dirige la recuperación actual; PO conserva reglas funcionales y aceptación. No nuevos gates ni reapertura deG1–G3/O01–O15.
+
+
+### Identidad histórica EC2 — fuente diferenciada D03
+
+MSE3.4 comunica como referencia de continuidad la release `integrated-48882338102-a0183583-r1`, proyectoCompose `docker` y activación11/12/2026. **No se recuperó el recibo original local de despliegue/runtime** que corrobore por sí mismo ese nombre/proyecto/activación: se registran como información institucional recibida, no inspección directa ni prueba independiente. No se deduce una ruta absoluta de release ni IDs actuales de contenedores.
+
+Sí se corroboran localmente, con registros anteriores independientes del mandato nuevo: runGHCR48882338102 y constructor`a018358331b2af6dbaf384793ed762320ccf2e86` (recibos G3 de Git/GHCR), Enterprise documental`1fdaca869d5702b081b0ce21cf2b7668610b2601` (publicaciónG3 y HEADlocal) y aplicaciónRDS0030–0036 del11/12 (runner/postcheckG4). Esto no acredita automáticamente checkout/imágenes/configuración actuales deEC2. G4técnicoPASS es el estado institucional recibido; funcionalPENDING.
+
+### Secuencia institucional y límite de esta consolidación — D04
+
+`SOURCE → Enterprise → GHCR → EC2 → aceptación funcional PO → cierre documental definitivo`.
+La consolidación intermedia de propuestas puede preparar conocimiento durante RECOVERY; no certifica la aceptación pendiente ni equivale al cierre documental final. Instalación de propuestas, publicación Git, sincronización documentalEC2, instalaciónR3, recepción/indexación y dictamen final se acreditan como operaciones separadas. No están ejecutadas por esta revisión.
+
+Cuando se autorice sincronización documentalEC2, delimitar commits con delta exclusivamente documental y fast-forward permitido; preservar configuración/overrides e identidad del runtime antes/después. Esa sincronización no reconstruye/publica imágenes, no pull/recreate ni reinicia servicios y no ejecuta SQL. Una anomalía se conserva y escala; no rollback automático de imágenes ni reconciliación de datos por sincronizar documentación.

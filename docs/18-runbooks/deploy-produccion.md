@@ -236,3 +236,24 @@ Documentos versionados gobiernan; colección externa permanente `BBTI_MANUALES_2
 
 Esta revisión es documental local: commit/push SOURCE y Enterprise pendientes de autorización específica. Historial Enterprise propio preservado; no copiar manifest/inventario completo desde SOURCE. Procedencia funcional SOURCE `4776f2e907e64e3eaaacf5d6cff2874a907a3785`; el futuro SHA documental SOURCE se registrará externamente al publicarlo, sin autorreferencias imposibles. EC2 sync=PENDING hasta autorización/acceso y ejecución docs-only fast-forward; sin pull de imágenes ni recreate.
 Paquete Bibliotecario y legado en `/home/loxi1/bbti-evidence/nas-institutional-closure-20261125-r1/`; transferencia/indexación=PENDING_MSE_ACTUAL_VALIDATION. No crear R4. Próximo paso: revisión MSE Actual/PO del diff y autorización focal publicación SOURCE→Enterprise→sync documentalEC2. Futuro DELETE productivo y respaldo NAS son decisiones separadas, no ejecutar en este cierre.
+
+
+## Adenda propuesta — 14/12/2026 — OC/OS–Guía N:M post-deploy
+
+Esta adenda, preparada para revisión MSE3.4, complementa los estados históricos sin borrarlos. Tras aprobar e incorporar el delta, su estado fechado prevalece para este requerimiento. No autoriza ejecución, reparación, publicación ni cierre funcional por su lectura.
+
+G1–G3 se preservan cerrados/consolidados con sus observaciones. `G4_TECHNICAL_DEPLOYMENT=PASS`; `G4_FUNCTIONAL_ACCEPTANCE=PENDING`. SQL0030–0036 están aplicadas y acreditadas, no pendientes de reejecución. Incidencias NI mantienen abierta la aceptación. Estado técnico de despliegue recibido del mandato actual, sin nueva inspección EC2.
+
+Ver [manifiesto canónico de release](../31-governance/RELEASE_MANIFEST.md), adenda propuesta del14/12, para el tuple de identidad/versiones/digests. El constructor no se reemplaza por commits documentales.
+
+El despliegue del11/12 y migraciones posteriores aG3 están acreditados por sus recibos y mandato actual; no ejecutar otra vez las recetas por actualizar documentación. Los cuatro componentes corresponden al mismo constructor. No nuevo workflow, pulls, recreación, SSH ni inspección productiva por esta edición.
+
+Health/imagen correcta y migraciones aplicadas no equivalen a aceptación del flujoNI. Preservar configuración/overrides, NAS, políticasDELETE, APISPERU, OCR y servicios fuera de alcance. El seguimiento correctivo y su autorización son un acto posterior, dentro del mismo requerimiento integrado.
+
+
+### Secuencia institucional y límite de esta consolidación — D04
+
+`SOURCE → Enterprise → GHCR → EC2 → aceptación funcional PO → cierre documental definitivo`.
+La consolidación intermedia de propuestas puede preparar conocimiento durante RECOVERY; no certifica la aceptación pendiente ni equivale al cierre documental final. Instalación de propuestas, publicación Git, sincronización documentalEC2, instalaciónR3, recepción/indexación y dictamen final se acreditan como operaciones separadas. No están ejecutadas por esta revisión.
+
+Cuando se autorice sincronización documentalEC2, delimitar commits con delta exclusivamente documental y fast-forward permitido; preservar configuración/overrides e identidad del runtime antes/después. Esa sincronización no reconstruye/publica imágenes, no pull/recreate ni reinicia servicios y no ejecuta SQL. Una anomalía se conserva y escala; no rollback automático de imágenes ni reconciliación de datos por sincronizar documentación.

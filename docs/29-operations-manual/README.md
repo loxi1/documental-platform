@@ -1155,3 +1155,35 @@ Enterprise `/home/loxi1/projects/apps/documental-platform-bbti-prod` recibe úni
 Worktrees por requerimiento, candidatos o repositorios paralelos, LAB adicionales, releases aisladas, builds parciales productivos y parches independientes quedan SUPERADOS_COMO_METODO_ORDINARIO. Tampoco se desarrolla funcionalidad directamente en Enterprise ni se parchea código en EC2. Una excepción requiere justificación y autorización expresa PO. La custodia de worktrees y candidatos históricos se preserva: esta norma no autoriza limpieza, poda ni eliminación.
 
 Operación incremental y scripts efectivos: [runbook rector](../18-runbooks/source-centralizado-procedimiento-2026-12-02.md). Mantener terminales/infraestructura DEV existentes; no ejecutar builds, limpieza .next ni reinicios por una actualización documental. Antecedentes G4, runtime y políticas preservados.
+
+
+## Adenda propuesta — 14/12/2026 — OC/OS–Guía N:M post-deploy
+
+Esta adenda, preparada para revisión MSE3.4, complementa los estados históricos sin borrarlos. Tras aprobar e incorporar el delta, su estado fechado prevalece para este requerimiento. No autoriza ejecución, reparación, publicación ni cierre funcional por su lectura.
+
+G1–G3 se preservan cerrados/consolidados con sus observaciones. `G4_TECHNICAL_DEPLOYMENT=PASS`; `G4_FUNCTIONAL_ACCEPTANCE=PENDING`. SQL0030–0036 están aplicadas y acreditadas, no pendientes de reejecución. Incidencias NI mantienen abierta la aceptación. Estado técnico de despliegue recibido del mandato actual, sin nueva inspección EC2.
+
+Ver [manifiesto canónico de release](../31-governance/RELEASE_MANIFEST.md), adenda propuesta del14/12, para el tuple de identidad/versiones/digests. El constructor no se reemplaza por commits documentales.
+
+IncidenciaA: reconciliación sin cambios exige exclusión física del destino; PostgreSQL real reproduce `55P03 / NM_DESTINO_EN_OPERACION_EXTERNA`. IncidenciaB: la materialización anterior puede reservar un destino contable para un documento nativo; la posterior distribución N:M entra en conflicto con ese propietario permanente: `23505 / NM_DESTINO_PERTENECE_A_OTRA_IDENTIDAD`, reproducido con PostgreSQL real. Reserva22 productiva: propietarioARCHIVADO/CUSTODIA_CONTABLE/nm_contratofalse; reserva24: propietarioARCHIVADO/MAESTRO_RECEPCION/nm_contratotrue, según evidencia comunicada en mandato. Son identidades distintas: no fusionar, liberar ni borrar reservas.
+
+Se preservan las limitaciones: se acreditan por MSE3.4 dos POST al endpoint histórico `/api/v1/documentos/recuperacion-almacen/526/archivos/519/confirmar`, 11/12/2026 a18:24:34 y18:24:42 PET, ambos HTTP500/SQLSTATE23514. La creación de reserva22 coincide con la primera petición; no se dispone del nombre exacto de la restricción ni de los códigos originales de los dos409 posteriores. La colisión23505 fue reproducida enDEV; no se sustituye por ella el mensaje histórico no recuperado.
+
+Evidencia durable: `/home/loxi1/bbti-evidence/mse34/`, checkpoints G2definitivo211220Z, G3integrado213627Z, backupG4pre0030-20261211T224959Z, SQLG4-20261211T225138Z, NI-R1-20261211T235646Z y NI-R2-20261214T133358Z. Esta consolidación no repite consultas/pruebas ni acciones de aquellos expedientes.
+
+### Alcances separados — resolución D01
+
+A. **RECOVERY actual OC/OS–Guía N:M (G4):** defectos A/B, prevención del cruce legacy/nativo y tratamiento de reservas existentes sólo cuando se autorice expresamente. Esta actuación documental no inicia corrección ni autoriza tocar22/24 o reintentar361. La aceptación funcional del requerimiento actual continúa PENDING.
+B. **Siguiente requerimiento NORMAL de recuperación documental integral:** actuación distinta, pendiente y no iniciada. Su alcance y autorizaciones se definirán en su propio mandato; no se le trasladan por inferencia los defectos A/B, las reservas22/24 ni el cierre de esteG4.
+C. **BBTI_DOCUMENTAL_ASYNC_QUEUE_R1:** requerimiento independiente/diferido para los riesgos y limitaciones aceptados O01/O02/O14; no se implementa ni se absorbe en A o B.
+D. **Regularización histórica Guía–NI:** diferida conforme D1=B, sin emparejamiento automático, SP o ejecución masiva. No se activa por A, B o C.
+
+No fusionar expedientes ni anticipar autorizaciones. MSE3.4 dirige la recuperación actual; PO conserva reglas funcionales y aceptación. No nuevos gates ni reapertura deG1–G3/O01–O15.
+
+
+### Secuencia institucional y límite de esta consolidación — D04
+
+`SOURCE → Enterprise → GHCR → EC2 → aceptación funcional PO → cierre documental definitivo`.
+La consolidación intermedia de propuestas puede preparar conocimiento durante RECOVERY; no certifica la aceptación pendiente ni equivale al cierre documental final. Instalación de propuestas, publicación Git, sincronización documentalEC2, instalaciónR3, recepción/indexación y dictamen final se acreditan como operaciones separadas. No están ejecutadas por esta revisión.
+
+Cuando se autorice sincronización documentalEC2, delimitar commits con delta exclusivamente documental y fast-forward permitido; preservar configuración/overrides e identidad del runtime antes/después. Esa sincronización no reconstruye/publica imágenes, no pull/recreate ni reinicia servicios y no ejecuta SQL. Una anomalía se conserva y escala; no rollback automático de imágenes ni reconciliación de datos por sincronizar documentación.

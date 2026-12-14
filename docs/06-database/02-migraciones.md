@@ -173,3 +173,12 @@ Prevalece sobre recetas históricas que ubican la escritura RDS en EC2 o exigen 
 Mantener SQL/checksums históricos y ledger inmutables. Versionar nuevas migraciones, seeds y aprovisionamiento; no repetir seeds iniciales sobre bases operativas. El manifest actual contiene entradas relativas al directorio de migraciones: verificar allí mediante `(cd infra/postgres/migrations && sha256sum -c manifest.sha256)`. Acreditar destino y comportamiento del runner antes de verify/status/write. Evaluar compatibilidad esquema/runtime en ambas direcciones y decidir orden migración/deploy por release; las fronteras DB_WRITE y despliegue son autorizaciones de alcance dentro del gate, no nuevos gates.
 
 La migración SQL0029 permanece aplicada y congelada; no se reejecuta. Ventana, GRANT excepcional y herramientas G2 no se convierten en política permanente. Rollback de imágenes, rollback transaccional y recuperación posterior a COMMIT son distintos. Detalle y comandos: [procedimiento rector](../18-runbooks/source-centralizado-procedimiento-2026-12-02.md#5-futuras-migraciones-y-aprovisionamiento).
+
+
+## Adenda propuesta — 14/12/2026 — OC/OS–Guía N:M post-deploy
+
+Esta adenda, preparada para revisión MSE3.4, complementa los estados históricos sin borrarlos. Tras aprobar e incorporar el delta, su estado fechado prevalece para este requerimiento. No autoriza ejecución, reparación, publicación ni cierre funcional por su lectura.
+
+SQL0030–0036 fueron ejecutadas mediante runner institucional desde Enterprise local el11/12, target0036, exit0; postcheck ledger24 y siete checksums coincidentes. El anterior estado PREPARED_NOT_EXECUTED es evidenciaG3 histórica. No reaplicar ni editar SQL/manifest ya aplicados. Nombres, SHA completos, backup y recibos están en el [manifiesto](../31-governance/RELEASE_MANIFEST.md).
+
+BackupPG18 pre0030 con lectura completa y catálogo146/146PASS no acredita restorePROD ni cubre escrituras posteriores. La recuperación correctiva requiere autorización y evidencia actual; no usar el runner ni modificar ledger por una consolidación documental. Conserva máximocuatro gates, sin nuevosLAB ni migraciones por defecto.

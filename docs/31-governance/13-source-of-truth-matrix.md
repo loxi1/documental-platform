@@ -22,3 +22,10 @@ Definir una fuente oficial por tema para evitar contradicciones.
 ## Regla
 
 Si un tema no aparece en esta matriz, todavía no tiene Source of Truth oficial.
+
+
+## Adenda propuesta — 14/12/2026 — OC/OS–Guía N:M post-deploy
+
+La matriz general conserva sus owners y fuentes oficiales. Para **OC/OS–Guía N:M nativo**, el alcance del dominio queda complementado por [documentos](../17-domain/documentos.md) y [versionado](../17-domain/versionado.md); SQL0030–0036 y resolutores SOURCE materializan el contrato técnico. El [RELEASE_MANIFEST](RELEASE_MANIFEST.md) mantiene la única identidad canónica de publicación/despliegue, con evidencia fechada y aceptación separada.
+
+La Factura sigue como autoridad del periodo de la distribución contable; esto no convierte el maestro de recepción sin periodo ni SIN_FACTURA en una dependencia de Factura arbitraria. No se cambia ADR ni autoridad funcional mediante esta nota.

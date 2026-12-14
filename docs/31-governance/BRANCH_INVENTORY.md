@@ -2168,3 +2168,16 @@ Cierre autorizado SOURCE→Enterprise→EC2 exclusivamente documental, FF y push
 ## Directriz permanente PO — custodia e inicio ordinario — 02/12/2026
 
 SOURCE main acumula todo el código funcional. Desarrollo en rama del mismo `/home/loxi1/projects/apps/documental-platform`, creada con git switch; reintegración validada en main. No crear worktrees/candidatos/LAB como método ordinario; excepciones justificadas y autorizadas PO. Preservar inventarios y custodias históricas; no poda, limpieza ni incorporación automática de ramas. Enterprise conserva su historia como destino de promoción. Este complemento es exclusivamente documental; nuevos commits acreditados en final-complement-r1. El constructor GHCR sigue d0438e4b98a8903bac7021b78c8fcb0ee79fd5fb.
+
+
+## Adenda propuesta — 14/12/2026 — OC/OS–Guía N:M post-deploy
+
+Esta adenda, preparada para revisión MSE3.4, complementa los estados históricos sin borrarlos. Tras aprobar e incorporar el delta, su estado fechado prevalece para este requerimiento. No autoriza ejecución, reparación, publicación ni cierre funcional por su lectura.
+
+Este registro complementa snapshots anteriores; no rehace inventarios históricos ni autoriza limpiar custodias. CandidatoSOURCE174 rutas; Enterprise171 rutas efectivas;170blobs/modos no documentales idénticos, manifestEnterprise aditivo con historia propia. Tres harnesses DEV sóloSOURCE excluidos de runtime/autoejecución. Rama feat/oc-os-guia-nm-r1 preservada; G3 acreditó main publicado/sincronizado y stashes preservados. Identidades actuales locales e índice se capturan antes de cualquier futura incorporación; no atribuir un nuevo fetch remoto a este reporte.
+
+Ver [manifiesto canónico de release](../31-governance/RELEASE_MANIFEST.md), adenda propuesta del14/12, para el tuple de identidad/versiones/digests. El constructor no se reemplaza por commits documentales.
+
+G1–G3 se preservan cerrados/consolidados con sus observaciones. `G4_TECHNICAL_DEPLOYMENT=PASS`; `G4_FUNCTIONAL_ACCEPTANCE=PENDING`. SQL0030–0036 están aplicadas y acreditadas, no pendientes de reejecución. Incidencias NI mantienen abierta la aceptación. Estado técnico de despliegue recibido del mandato actual, sin nueva inspección EC2.
+
+No crear rama, stage, commit o push en esta consolidación. Una futura publicación documental requiere autorización; no mover el constructor por generar propuestas.
