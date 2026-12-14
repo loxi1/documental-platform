@@ -2,13 +2,14 @@ jest.mock('@documental/database',()=>({sql:{reserve:jest.fn()}}));
 import { OrquestarConfirmacionDocumentalV2UseCase } from './orquestar-confirmacion-documental-v2.usecase';
 import { TmpRepository } from '../../documentos/tmp/tmp.repository';
 function fixture(ni=false){
- const events:string[]=[];let open=false,replay=false,documentoConfirmado=false;
+ const events:string[]=[];let open=false,replay=false,documentoConfirmado=false,retiradaDuranteIo=false;
  const o:any={id:50,workspaceId:11,actorId:4,empresaCodigo:'BBTEC',clienteDestinoId:1,expedienteId:6,documentoId:701,archivoId:702,nmRevisionRecuperacion:0,requiereReconciliacion:false,
   nmContextoAlmacen:{principalId:12,grupoOrigenId:20,documentoBaseId:18,guiaDocumentoId:ni?222:null,tipoDocumental:ni?'NOTA_INGRESO':'GUIA_REMISION',tipoRelacion:ni?'adjunto_nota_ingreso':'adjunto_guia'},metadata:ni?{nmReclamacionId:'f7ba57ec-d14b-4a4f-903a-41c69573de6c'}:{}};
  const id='5e3db75d-adbb-410e-a39f-4245ba452262',result={operacionId:50,documentoId:701,archivoId:702};
  const c:any=async(strings:TemplateStringsArray,..._v:any[])=>{
   const q=strings.join('?');events.push(q);
-  if(q.includes('SELECT estado FROM documentos.documentos'))return documentoConfirmado?[{estado:'confirmado'}]:[];
+  if(q.includes('SELECT guia.id'))return retiradaDuranteIo&&events.some(e=>e.startsWith('PHYSICAL:'))?[]:[{id:222}];
+  if(q.includes('SELECT estado')&&q.includes('FROM documentos.documentos WHERE id='))return documentoConfirmado?[{estado:'confirmado'}]:[];
   if(q.includes('nm_almacen_reclamar_confirmacion'))return[{value:{id,...(replay?{resultado:result}:{})}}];
   if(q.includes('nm_almacen_registrar_confirmacion'))return[{value:result}];
   if(q.includes('SELECT fingerprint'))return[{fingerprint:'a'.repeat(64)}];
@@ -24,11 +25,11 @@ function fixture(ni=false){
  const associate=jest.spyOn(usecase as any,'confirmarConExecutor').mockImplementation(async()=>{events.push('ASSOCIATE');});
  const actor={actorId:7,workspaceId:99,requestId:'effective-request'};
  const input={revision:0,confirmacionId:id,ocrResultadoId:8,metadata:ni?{numero:'12'}:{numero:'2',serie:'T001',rucEmisor:'20123456789'}};
- return {usecase,events,input,actor,legacy,material,cargas,tmp,associate,replay:()=>{replay=true;},documentoConfirmado:()=>{documentoConfirmado=true;}};
+ return {usecase,events,input,actor,legacy,material,cargas,tmp,associate,retirarGuiaDuranteIo:()=>{retiradaDuranteIo=true;},replay:()=>{replay=true;},documentoConfirmado:()=>{documentoConfirmado=true;}};
 }
 describe('NM confirmation coordinator offline',()=>{
  it('Guia confirms without NI in original group, with physical I/O outside SQL transaction',async()=>{
-  const h=fixture();expect(await h.usecase.confirmarCargaNm(50,h.input,h.actor)).toEqual({operacionId:50,documentoId:701,archivoId:702});
+  const h=fixture();expect(await h.usecase.confirmarCargaNm(50,h.input,h.actor)).toEqual({operacionId:50,documentoId:701,archivoId:702,grupoGuiaId:701});
   expect(h.events).toContain('MUTEX:11:BBTEC:50');expect(h.events.some(e=>e.includes('nm_r4_consumir_reclamacion'))).toBe(false);
   expect(h.material.conMaestroNm.mock.calls[0][1]).toBe('documentos/RECEPCIONES/BBTEC/OC_001_20__GUIA_T001-2_20123456789.pdf');
   expect(h.legacy.confirmarAlmacenNmConExecutor.mock.calls[0][4]).toBe(7);expect(h.events.indexOf('POINTERS')).toBeLessThan(h.events.indexOf('DOC_CONFIRM'));
@@ -71,4 +72,17 @@ describe('C06 custody preparation contract',()=>{
   expect(stamp).toEqual({reclamacionId:id,principalId:264,grupoFacturaId:309,cargaOperacionId:613,fingerprint:'a'.repeat(64)});
   expect(asoc.prepararRecepcionNm).toHaveBeenCalledTimes(1);
  });
+});
+
+// Explicit selection supplements the reserved native identity; it never replaces it.
+describe('NI canonical guide selection',()=>{
+ it('accepts explicit reserved guide and creates the missing relation in the final transaction',async()=>{
+  const h=fixture(true);expect(await h.usecase.confirmarCargaNm(50,{...h.input,grupoGuiaId:222},h.actor)).toMatchObject({grupoGuiaId:222});
+  expect(h.events.some(e=>e.includes('guia_ni_oc_os'))).toBe(true);
+ });
+ it('rejects another guide before physical preparation',async()=>{const h=fixture(true);await expect(h.usecase.confirmarCargaNm(50,{...h.input,grupoGuiaId:223},h.actor)).rejects.toThrow('NM_GUIA_SELECCION_CONTRADICE_RESERVA');expect(h.material.conMaestroNm).not.toHaveBeenCalled();});
+});
+
+describe('NI final link validation',()=>{
+ it('does not commit a prepared NI after its guide link changes while materializing',async()=>{const h=fixture(true);h.retirarGuiaDuranteIo();await expect(h.usecase.confirmarCargaNm(50,h.input,h.actor)).rejects.toThrow('NM_NI_GUIA_CONTEXTO_NO_ACREDITADO');expect(h.material.aplicarMaestroNm).not.toHaveBeenCalled();expect(h.legacy.confirmarAlmacenNmConExecutor).not.toHaveBeenCalled();expect(h.events.at(-1)).toBe('ROLLBACK');});
 });

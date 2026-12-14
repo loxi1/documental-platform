@@ -1,5 +1,6 @@
 import { OrquestarConfirmacionDocumentalV2UseCase } from './use-cases/orquestar-confirmacion-documental-v2.usecase';
-import { Body, Controller, Get, Param, ParseIntPipe, Optional, HttpException, BadRequestException, ConflictException, ForbiddenException, ServiceUnavailableException, Headers, Patch, Post, Query } from '@nestjs/common';
+import { observarConflictoNm } from './nm-observabilidad';
+import { Body, Controller, Get, Param, ParseIntPipe, Optional, HttpException, BadRequestException, ConflictException, ForbiddenException, ServiceUnavailableException, Headers, Patch, Post, Query, Logger } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiTags } from '@nestjs/swagger';
 
 import { ContenedorOperativoService } from './contenedor-operativo.service';
@@ -34,6 +35,7 @@ import { EvaluarCorrespondenciaPagoFacturaUseCase } from './finanzas/evaluar-cor
 @ApiTags('documental-v2')
 @Controller('documental-v2')
 export class DocumentalV2Controller {
+  private readonly nmLogger=new Logger('NmDocumental');
   constructor(
     private readonly contenedores: ContenedorOperativoService,
     private readonly documentosOperativos: DocumentoOperativoPrincipalService,
@@ -54,13 +56,14 @@ export class DocumentalV2Controller {
   ) {}
 
 
-  private resultadoNm(work:Promise<unknown>){return work.catch((error:any)=>{
+  private resultadoNm(work:Promise<unknown>,requestId?:string){return work.catch((error:any)=>{
+    const {nmCode}=observarConflictoNm(error,this.nmLogger,'documental-v2',requestId);
     if(error instanceof HttpException)throw error;
     const code=String(error?.code??''),message=String(error?.message??'');
     if(message==='NM_ACTOR_CONTEXTO_NO_AUTORIZADO')throw new ForbiddenException({code:message,message:'Contexto documental no autorizado'});
     if(code==='OCR_VALIDACION_INVALIDA')throw new BadRequestException({code,message,details:error.details??null});
     if(['23514','23505','55P03','40001','40P01'].includes(code)||message==='P3_MUTEX_BUSY'||message.startsWith('NM_'))
-      throw new ConflictException({code:message.match(/^NM_[A-Z_]+$/)?.[0]??'NM_CONFLICTO_RECUPERABLE',message:'La operación requiere recuperar o actualizar su estado'});
+      throw new ConflictException({code:nmCode??'NM_CONFLICTO_RECUPERABLE',message:'La operación requiere recuperar o actualizar su estado'});
     throw new ServiceUnavailableException({code:'NM_OPERACION_NO_DISPONIBLE',message:'No se pudo completar la operación documental'});
   });}
   private actorNm(headers:Record<string,string>){return {actorId:Number(headers['x-user-id']),workspaceId:Number(headers['x-workspace-id']),requestId:String(headers['x-request-id']??'')};}
@@ -86,15 +89,15 @@ export class DocumentalV2Controller {
 
   @Get('almacen/cargas/:id')
   recuperarCargaNm(@Param('id',ParseIntPipe) id:number,@Headers() headers:Record<string,string>){
-    return this.resultadoNm(this.confirmacionNm!.recuperarCargaNm(id,this.actorNm(headers)));
+    return this.resultadoNm(this.confirmacionNm!.recuperarCargaNm(id,this.actorNm(headers)),headers['x-request-id']);
   }
   @Patch('almacen/cargas/:id/borrador')
   guardarBorradorNm(@Param('id',ParseIntPipe) id:number,@Body() body:{revision:number;borrador:Record<string,unknown>},@Headers() headers:Record<string,string>){
-    return this.resultadoNm(this.confirmacionNm!.guardarBorradorNm(id,body.revision,body.borrador,this.actorNm(headers)));
+    return this.resultadoNm(this.confirmacionNm!.guardarBorradorNm(id,body.revision,body.borrador,this.actorNm(headers)),headers['x-request-id']);
   }
   @Post('almacen/cargas/:id/confirmar')
-  confirmarCargaNm(@Param('id',ParseIntPipe) id:number,@Body() body:{revision:number;confirmacionId:string;ocrResultadoId?:number|null;metadata:Record<string,any>},@Headers() headers:Record<string,string>){
-    return this.resultadoNm(this.confirmacionNm!.confirmarCargaNm(id,body,this.actorNm(headers)));
+  confirmarCargaNm(@Param('id',ParseIntPipe) id:number,@Body() body:{revision:number;confirmacionId:string;ocrResultadoId?:number|null;grupoGuiaId?:number;metadata:Record<string,any>},@Headers() headers:Record<string,string>){
+    return this.resultadoNm(this.confirmacionNm!.confirmarCargaNm(id,body,this.actorNm(headers)),headers['x-request-id']);
   }
 
   @Post('grupos-factura/abrir-recepcion')

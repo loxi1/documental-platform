@@ -312,7 +312,7 @@ export class ArchivadoDocumentalService {
     origen: string, archivoId?:number,workspaceId?:number): Promise<void> {
     if (!this.habilitado()) return;
     const cuentaActual=this.config.get<string>('R2_ACCOUNT_ID')||this.config.get<string>('CLOUDFLARE_ACCOUNT_ID')||null;
-    const files = await tx.unsafe(`SELECT f.*,d.tipo_documental,d.numero,d.serie,d.ruc_emisor,d.fecha_emision::text AS fecha_emision_documental,d.metadata AS documento_metadata,
+    const files = await tx.unsafe(`SELECT f.*,d.nm_contrato,d.tipo_documental,d.numero,d.serie,d.ruc_emisor,d.fecha_emision::text AS fecha_emision_documental,d.metadata AS documento_metadata,
         coalesce(co.destino_tamano_bytes,co.tamano_bytes,CASE WHEN f.metadata->>'tamanoBytes' ~ '^[0-9]{1,15}$' THEN (f.metadata->>'tamanoBytes')::bigint END,CASE WHEN f.metadata->>'size' ~ '^[0-9]{1,15}$' THEN (f.metadata->>'size')::bigint END) AS bytes,
         coalesce(co.content_type,f.metadata->>'contentType') AS documento_mime
       FROM documentos.documentos_archivos f JOIN documentos.documentos d ON d.id=f.documento_id
@@ -329,20 +329,37 @@ export class ArchivadoDocumentalService {
       const activation=this.config.get<string>('R2_NAS_ACTIVATION_FROM');
       if(activation && (!Number.isFinite(Date.parse(activation)) || !Number.isFinite(new Date(f.creado_en).getTime())
         || new Date(f.creado_en).getTime()<Date.parse(activation)))continue;
-      if(Number(f.version)===1&&f.metadata?.archivadoReserva&&f.origen_archivo==='TEMP_DOCUMENTAL')continue;
+      if(!f.nm_contrato&&Number(f.version)===1&&f.metadata?.archivadoReserva&&f.origen_archivo==='TEMP_DOCUMENTAL')continue;
       // A later business association must still emit its exact postcommit even if already reserved/confirmed.
       const bound=await tx.unsafe(`SELECT id FROM documentos.archivados_documentales
         WHERE archivo_id=$1 AND documento_id=$2 AND version=$3 AND confirmado_en IS NOT NULL
           AND empresa_codigo=$4 AND cliente_destino_id=$5 AND expediente_id IS NOT DISTINCT FROM $6::bigint
-          AND r2_bucket=$7 AND r2_key=$8 AND sha256=$9`,
-        [f.id,f.documento_id,f.version,f.empresa_codigo,f.cliente_destino_id,f.expediente_id??null,f.storage_bucket,f.storage_key,f.hash_sha256]);
+          AND r2_bucket=$7 AND r2_key=$8 AND sha256=$9
+          AND (NOT $10::boolean OR (nm_contrato AND r2_cuenta=$12 AND tamano_bytes=$13 AND nm_clase=CASE
+            WHEN $11::text IN ('OC','OS') THEN 'MAESTRO_OC_OS' ELSE 'MAESTRO_RECEPCION' END))`,
+        [f.id,f.documento_id,f.version,f.empresa_codigo,f.cliente_destino_id,f.expediente_id??null,f.storage_bucket,f.storage_key,f.hash_sha256,f.nm_contrato===true,f.tipo_documental,cuentaActual,f.bytes??null]);
       if(bound.length===1){if(actorId)await (['VERSION_ACEPTADA','VERSION_REPLAY'].includes(origen)
         ?new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId,Number(f.id))
         :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId));
       this.postcommit?.registrar(documentoId,Number(f.id),actorId?{actorId,workspaceId}:undefined);continue;}
+      // A native document must reach this hook with its confirmed master custody.
+      // Never reinterpret a historical reservation/technical path as native custody.
+      if(f.nm_contrato===true){
+        const master=f.metadata?.archivadoReserva?.reservaId;
+        const custody=master?await tx.unsafe(`SELECT id FROM documentos.archivados_documentales
+          WHERE reserva_id=$1::uuid AND nm_contrato AND nm_clase=CASE
+            WHEN $2::text IN ('OC','OS') THEN 'MAESTRO_OC_OS' ELSE 'MAESTRO_RECEPCION' END
+            AND r2_cuenta=$3 AND r2_bucket=$4 AND r2_key=$5 AND sha256=$6 AND tamano_bytes=$7
+            AND empresa_codigo=$8 AND cliente_destino_id=$9 AND expediente_id IS NOT DISTINCT FROM $10::bigint
+            AND (archivo_id IS NULL OR archivo_id=$11) AND (documento_id IS NULL OR documento_id=$12)
+            AND (version IS NULL OR version=$13)`,
+          [master,f.tipo_documental,cuentaActual,f.storage_bucket,f.storage_key,f.hash_sha256,f.bytes,
+            f.empresa_codigo,f.cliente_destino_id,f.expediente_id??null,f.id,f.documento_id,f.version]):[];
+        if(custody.length!==1)throw new ConflictException('NM_RECUPERACION_COORDINADOR_REQUERIDO');
+      }
       if(f.metadata?.archivadoReserva){
         // TMP owns the final association commit and confirms the same reservation after V2 integration.
-        if(Number(f.version)===1&&f.origen_archivo==='TEMP_DOCUMENTAL')continue;
+        if(!f.nm_contrato&&Number(f.version)===1&&f.origen_archivo==='TEMP_DOCUMENTAL')continue;
         await new ArchivadoRepository(adapter(tx)).confirmar(f.metadata.archivadoReserva.reservaId,
           Number(f.id),Number(f.documento_id),Number(f.version));
         if(actorId)await (['VERSION_ACEPTADA','VERSION_REPLAY'].includes(origen)

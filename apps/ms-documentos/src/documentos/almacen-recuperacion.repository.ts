@@ -56,6 +56,7 @@ export class AlmacenRecuperacionRepository {
               AND a.origen_archivo = 'upload_version_candidata' AND a.metadata->>'documentoIdDestino' = d.id::text))
           AND d.cliente_abreviatura = ${scope.empresa}
           AND d.tipo_documental IN ('GUIA_REMISION','NOTA_INGRESO','FACTURA')
+          AND NOT d.nm_contrato
           AND ((d.estado IN ('pendiente_ocr','pendiente_validacion')
             AND a.es_version_actual = true AND a.tipo_version = 'original')
             OR (d.id = ${contexto.facturaDocumentoId} AND d.tipo_documental = 'FACTURA' AND d.estado = 'confirmado'

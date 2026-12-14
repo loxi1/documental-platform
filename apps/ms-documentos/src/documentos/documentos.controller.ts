@@ -23,9 +23,9 @@ export class DocumentosController {
   @Post('recuperacion-almacen/:documentoId/archivos/:archivoId/confirmar')
   confirmarRecuperacionAlmacen(@Param('documentoId', ParseIntPipe) documentoId: number,
     @Param('archivoId', ParseIntPipe) archivoId: number,
-    @Body() body: { contexto: AlmacenContexto; metadata: Record<string, any>; ocrResultadoId?: number | null },
-    @Headers('authorization') authorization?: string) {
-    return this.service.confirmarRecuperacionAlmacen(documentoId, archivoId, body, authorization);
+    @Body() body: { contexto: AlmacenContexto; metadata: Record<string, any>; ocrResultadoId?: number | null;grupoGuiaId?:number },
+    @Headers('authorization') authorization?: string,@Headers('x-request-id') requestId?:string) {
+    return this.service.confirmarRecuperacionAlmacen(documentoId, archivoId, body, authorization,requestId);
   }
 
   @ApiOperation({ summary: 'Listar documentos con filtros y paginación' })

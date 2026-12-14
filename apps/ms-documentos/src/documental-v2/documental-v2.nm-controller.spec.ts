@@ -14,3 +14,14 @@ describe('NM controller context and public errors',()=>{
   try{await h.controller.recuperarCargaNm(50,headers);throw new Error('Expected error');}catch(e:any){expect(e.getStatus()).toBe(status);if(code==='42702')expect(JSON.stringify(e.getResponse())).not.toContain(message);}
  });
 });
+
+describe('NM observability does not expose SQL or arguments',()=>{
+ it('captures request, SQLSTATE and safe domain code before HTTP mapping',async()=>{
+  const usecase={confirmarCargaNm:jest.fn().mockRejectedValue({code:'55P03',message:'NM_DESTINO_EN_OPERACION_EXTERNA',query:'private SQL',parameters:['secret']})};
+  const controller=new (DocumentalV2Controller as any)(...Array(15).fill({}),usecase);
+  const warn=jest.spyOn((controller as any).nmLogger,'warn').mockImplementation(()=>{});
+  await expect(controller.confirmarCargaNm(50,{} as any,{'x-user-id':'7','x-workspace-id':'99','x-request-id':'request-safe'})).rejects.toMatchObject({status:409});
+  expect(warn).toHaveBeenCalledWith({event:'NM_OPERATION_REJECTED',source:'documental-v2',requestId:'request-safe',sqlstate:'55P03',nmCode:'NM_DESTINO_EN_OPERACION_EXTERNA',recovery:'REOPEN_REQUIRED'});
+  expect(JSON.stringify(warn.mock.calls)).not.toMatch(/private SQL|secret/);
+ });
+});

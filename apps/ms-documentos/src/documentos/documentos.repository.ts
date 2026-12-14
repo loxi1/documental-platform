@@ -1781,6 +1781,7 @@ export class DocumentosRepository {
     input: { contexto: AlmacenContexto; scope: AlmacenScope; metadata: Record<string, any>; ocrResultadoId?: number | null }, usuarioId?: number) {
     const recovery = new AlmacenRecuperacionRepository();
     const locked = await recovery.bloquear(tx, input.contexto, documentoId, archivoId);
+    if(locked.documento.nm_contrato===true)throw new ConflictException('NM_RECUPERACION_COORDINADOR_REQUERIDO');
     const lista = await recovery.listar(input.contexto, input.scope, tx, true);
     const fila = lista.data.find(p => p.documentoId === documentoId && p.archivoId === archivoId);
     if (!fila || fila.tipoDocumental === 'FACTURA' || fila.accionSugerida === 'AGREGAR_VERSION') {

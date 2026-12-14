@@ -1,4 +1,5 @@
 import { estadoRecuperacionNm } from '../../documentos/carga-segura/nm-recuperacion';
+import { randomUUID } from 'node:crypto';
 import { exigirAdmisionEconomica } from '../finanzas/admision-economica';
 import { TmpRepository } from '../../documentos/tmp/tmp.repository';
 import { CargaSeguraRepository } from '../../documentos/carga-segura/carga-segura.repository';
@@ -147,8 +148,15 @@ export class OrquestarConfirmacionDocumentalV2UseCase {
       const o=await cargas.leerAlmacenNm(tx,operacionId,actor);
       const ocr=o.archivoId==null?[]:await tx`SELECT id,estado,metadata FROM documentos.ocr_resultados
         WHERE archivo_id=${o.archivoId}::integer AND documento_id=${o.documentoId}::integer ORDER BY id DESC`;
-      const [doc]=o.documentoId?await tx`SELECT estado FROM documentos.documentos WHERE id=${o.documentoId}::integer`:[];
+      const [doc]=o.documentoId?await tx`SELECT estado,nm_guia_id,
+        EXISTS(SELECT 1 FROM documentos.documento_relaciones r WHERE r.documento_destino_id=documentos.documentos.id
+          AND r.documento_origen_id=documentos.documentos.nm_guia_id AND r.tipo_relacion='guia_ni_oc_os' AND r.nm_activa) AS guia_vinculada
+        FROM documentos.documentos WHERE id=${o.documentoId}::integer`:[];
       return {recuperacion:estadoRecuperacionNm({documentoId:o.documentoId,archivoId:o.archivoId,metadata:o.metadata,ocr,documentoEstado:doc?.estado,requiereReconciliacion:o.requiereReconciliacion}),operacionId:o.id,documentoId:o.documentoId,archivoId:o.archivoId,contexto:o.nmContextoAlmacen,
+        grupoGuiaId:o.nmContextoAlmacen?.tipoDocumental==='GUIA_REMISION'?o.documentoId:o.nmContextoAlmacen?.guiaDocumentoId??null,
+        ...(o.nmContextoAlmacen?.tipoDocumental==='NOTA_INGRESO'?{vinculacionGuia:{
+          grupoGuiaId:o.nmContextoAlmacen.guiaDocumentoId,
+          relacionConfirmada:doc?.guia_vinculada===true,origen:'RESERVA_NATIVA'}}:{}),
         revision:o.nmRevisionRecuperacion,borrador:o.metadata?.nmBorrador??null,ocr,
         confirmacion:o.metadata?.nmConfirmacion??null,requiereReconciliacion:o.requiereReconciliacion};
     },true));
@@ -163,7 +171,28 @@ export class OrquestarConfirmacionDocumentalV2UseCase {
       return {operacionId,revision:Number(r.revision)};
     },true));
   }
-  async confirmarCargaNm(operacionId:number,input:{revision:number;confirmacionId:string;ocrResultadoId?:number|null;metadata:Record<string,any>},
+  private async exigirVinculoNiNm(tx:SqlExecutor,o:any){
+    const ctx=o.nmContextoAlmacen;
+    if(ctx.tipoDocumental!=='NOTA_INGRESO')return;
+    if(!Number.isSafeInteger(Number(ctx.guiaDocumentoId))||Number(ctx.guiaDocumentoId)<=0)
+      throw new ConflictException('NM_NI_VINCULACION_EXPLICITA_REQUERIDA');
+    const guides=await tx`SELECT guia.id FROM documentos.documentos guia
+      JOIN documentos.documentos ni ON ni.id=${o.documentoId}::integer AND ni.nm_guia_id=guia.id AND ni.nm_contrato
+      JOIN bbti_nm.nm_reclamaciones_documentales reclamacion ON reclamacion.id=ni.nm_reclamacion_id
+        AND reclamacion.tipo='NOTA_INGRESO' AND reclamacion.guia_documento_id=guia.id
+        AND reclamacion.carga_operacion_id=${o.id}::bigint AND reclamacion.estado IN ('ACTIVA','CONSUMIDA')
+        AND reclamacion.cancelacion_intento IS NULL AND reclamacion.principal_id=${Number(ctx.principalId)}::bigint
+      JOIN documentos.grupo_factura_documentos miembro ON miembro.documento_id=guia.id
+      JOIN documentos.grupos_factura grupo ON grupo.id=miembro.grupo_factura_id
+      WHERE guia.id=${Number(ctx.guiaDocumentoId)}::integer AND guia.tipo_documental='GUIA_REMISION'
+        AND guia.estado='confirmado' AND guia.cliente_abreviatura=${o.empresaCodigo}
+        AND miembro.estado='activo' AND miembro.tipo_relacion='adjunto_guia'
+        AND grupo.id=${Number(ctx.grupoOrigenId)}::bigint AND grupo.estado<>'anulado'
+        AND grupo.documento_operativo_principal_id=${Number(ctx.principalId)}::bigint FOR SHARE OF guia,miembro`;
+    if(guides.length!==1)throw new ConflictException('NM_NI_GUIA_CONTEXTO_NO_ACREDITADO');
+  }
+
+  async confirmarCargaNm(operacionId:number,input:{revision:number;confirmacionId:string;ocrResultadoId?:number|null;grupoGuiaId?:number;metadata:Record<string,any>},
     actor:{actorId:number;workspaceId:number;requestId:string}){
     if(!Number.isSafeInteger(operacionId)||operacionId<=0)throw new BadRequestException('NM_OPERACION_ID_INVALIDA');
     this.nmActor(actor);const {cargas,tmp,materializador}=this.nmDependencias();
@@ -176,10 +205,17 @@ export class OrquestarConfirmacionDocumentalV2UseCase {
     if(ocrId!==null&&(!Number.isSafeInteger(ocrId)||ocrId<=0))throw new BadRequestException('NM_OCR_NO_CORRESPONDE');
     // Discovery is authorized; immutable original identity selects the canonical mutex.
     const original=await tmp.lockedBounded(`nm-discovery:${operacionId}`,c=>tmp.transaction(c,tx=>cargas.leerAlmacenNm(tx,operacionId,actor),true));
+    if(input.grupoGuiaId!==undefined){
+      if(!Number.isSafeInteger(input.grupoGuiaId)||input.grupoGuiaId<=0)throw new BadRequestException('NM_GUIA_SELECCION_INVALIDA');
+      if(original.nmContextoAlmacen?.tipoDocumental!=='NOTA_INGRESO'
+        ||input.grupoGuiaId!==Number(original.nmContextoAlmacen.guiaDocumentoId))
+        throw new ConflictException('NM_GUIA_SELECCION_CONTRADICE_RESERVA');
+    }
     return tmp.lockedBounded(`${original.workspaceId}:${original.empresaCodigo}:${original.id}`,async c=>{
       const prepared=await tmp.transaction(c,async tx=>{
         const o=await cargas.leerAlmacenNm(tx,operacionId,actor),ctx=o.nmContextoAlmacen!;
         if(!o.documentoId||!o.archivoId||o.requiereReconciliacion||o.metadata?.nmCancelacionPreparada)throw new ConflictException('NM_CONFIRMACION_STALE_O_EN_CONCILIACION');
+        await this.exigirVinculoNiNm(tx,o);
         const [estadoDocumento]=await tx`SELECT estado FROM documentos.documentos WHERE id=${o.documentoId}::integer FOR SHARE`;
         if(estadoRecuperacionNm({documentoId:o.documentoId,archivoId:o.archivoId,metadata:o.metadata,documentoEstado:estadoDocumento?.estado}).estado==='CONFIRMADO_SIN_RESULTADO')
           throw new ConflictException('NM_CONFIRMADO_SIN_RESULTADO_REQUIERE_CONCILIACION');
@@ -209,12 +245,13 @@ export class OrquestarConfirmacionDocumentalV2UseCase {
           principal:{tipo:f.principal_tipo,numero:f.principal_numero}});
         return {o,f,ruta,metadata,claim:claim.value};
       },true);
-      if('replay'in prepared)return prepared.replay;
+      if('replay'in prepared)return {...prepared.replay,grupoGuiaId:original.nmContextoAlmacen?.tipoDocumental==='GUIA_REMISION'?original.documentoId:original.nmContextoAlmacen?.guiaDocumentoId??null};
       const {o,f,ruta,metadata,claim}=prepared;
       return ejecutarConfirmacion(this.archivado,()=>materializador.conMaestroNm(f,ruta,'MAESTRO_RECEPCION',plan=>tmp.transaction(c,async tx=>{
         const current=await cargas.leerAlmacenNm(tx,operacionId,actor),ctx=current.nmContextoAlmacen!;
         await tx`SELECT id FROM documentos.grupos_factura WHERE id=${Number(ctx.grupoOrigenId)}::bigint FOR UPDATE NOWAIT`;
         if(ctx.tipoDocumental==='NOTA_INGRESO')await tx`SELECT bbti_nm.nm_r4_bloquear_reclamacion(${String(current.metadata?.nmReclamacionId)}::uuid)`;
+        await this.exigirVinculoNiNm(tx,current);
         const [reserved]=await tx`SELECT bbti_nm.nm_almacen_reclamar_confirmacion(${o.id}::bigint,${input.revision}::bigint,${claim.id}::uuid,
           ${JSON.stringify({metadata:input.metadata,ocrResultadoId:ocrId})}::jsonb,${actor.actorId}::integer,${actor.workspaceId}::integer,${actor.requestId}) AS value`;
         if(reserved.value.resultado)return reserved.value.resultado;
@@ -233,7 +270,7 @@ export class OrquestarConfirmacionDocumentalV2UseCase {
         }
         const [result]=await tx`SELECT bbti_nm.nm_almacen_registrar_confirmacion(${o.id}::bigint,${claim.id}::uuid,
           ${o.documentoId}::integer,${o.archivoId}::integer,${actor.actorId}::integer,${actor.workspaceId}::integer,${actor.requestId}) AS value`;
-        return result.value;
+        return {...result.value,grupoGuiaId:ctx.tipoDocumental==='GUIA_REMISION'?o.documentoId:ctx.guiaDocumentoId??null};
       },true)));
     });
   }
@@ -278,7 +315,28 @@ export class OrquestarConfirmacionDocumentalV2UseCase {
     }));
   }
 
-  executeRecuperacionAlmacen(documentoId: number, archivoId: number, input: any, usuarioId?: number) {
+  async executeRecuperacionAlmacen(documentoId: number, archivoId: number, input: any, usuarioId?: number) {
+    // Classification is persisted. No client flag, filename or path selects the native contract.
+    const [identity]=await sql`SELECT d.nm_contrato,f.carga_operacion_id FROM documentos.documentos d
+      JOIN documentos.documentos_archivos f ON f.documento_id=d.id WHERE d.id=${documentoId}::integer AND f.id=${archivoId}::integer`;
+    if(identity?.nm_contrato===true){
+      const actor={actorId:usuarioId??input.scope?.actorId,workspaceId:input.scope?.workspaceId,requestId:input.requestId};
+      this.nmActor(actor);
+      const {tmp,cargas}=this.nmDependencias();
+      const original=await tmp.lockedBounded(`nm-recovery:${identity.carga_operacion_id}`,c=>tmp.transaction(c,
+        tx=>cargas.leerAlmacenNm(tx,Number(identity.carga_operacion_id),actor),true));
+      const ctx=original.nmContextoAlmacen!;
+      if(Number(original.documentoId)!==documentoId||Number(original.archivoId)!==archivoId
+        ||original.empresaCodigo!==input.scope.empresa||Number(original.clienteDestinoId)!==input.scope.clienteDestinoId
+        ||Number(original.expedienteId)!==input.contexto.expedienteId
+        ||Number(ctx.documentoBaseId)!==input.contexto.documentoBaseId||Number(ctx.grupoOrigenId)!==input.contexto.grupoFacturaId)
+        throw new ConflictException('NM_RECUPERACION_CONTEXTO_INCOMPATIBLE');
+      if(ctx.tipoDocumental==='NOTA_INGRESO'&&!ctx.guiaDocumentoId)
+        throw new ConflictException('NM_NI_VINCULACION_EXPLICITA_REQUERIDA');
+      return this.confirmarCargaNm(original.id,{revision:Number(original.nmRevisionRecuperacion),
+        confirmacionId:(original.metadata as any)?.nmConfirmacion?.id??randomUUID(),
+        ocrResultadoId:input.ocrResultadoId??null,grupoGuiaId:input.grupoGuiaId,metadata:input.metadata},actor);
+    }
     return ejecutarConfirmacion(this.archivado,()=>sql.begin(async tx => {
       const confirmado = await this.documentosLegacy.confirmarRecuperacionAlmacenConExecutor(tx, documentoId, archivoId, input, usuarioId);
       return this.confirmarConExecutor(tx, input.ocrResultadoId ?? 0, {

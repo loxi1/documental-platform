@@ -2181,3 +2181,10 @@ Ver [manifiesto canónico de release](../31-governance/RELEASE_MANIFEST.md), ade
 G1–G3 se preservan cerrados/consolidados con sus observaciones. `G4_TECHNICAL_DEPLOYMENT=PASS`; `G4_FUNCTIONAL_ACCEPTANCE=PENDING`. SQL0030–0036 están aplicadas y acreditadas, no pendientes de reejecución. Incidencias NI mantienen abierta la aceptación. Estado técnico de despliegue recibido del mandato actual, sin nueva inspección EC2.
 
 No crear rama, stage, commit o push en esta consolidación. Una futura publicación documental requiere autorización; no mover el constructor por generar propuestas.
+
+
+## Continuidad focal — 14/12/2026 — Rama correctiva N:M
+
+`fix/nm-integrated-corrective-r1` creada por mandato MSE3.4 desde SOURCE main `91e57812a0e027b9ccd68a9fdf3637188cdd953b`. HEAD permanece en ese baseline; incremento local tracked/untracked sin stage, commit, push ni integración main. Directorio único `/home/loxi1/projects/apps/documental-platform`; sin worktrees/candidatos/LAB. Dos stashes institucionales preservados, sin aplicar/eliminar.
+
+C01–C06 desarrollados y validados en DEV,0037 autorizada/aplicada sólo DEV;0030–0036 y main preservados. Validaciones y código completo en expediente `nm-integrated-corrective-implementation-r1-20261214T153053Z`. Sin promoción Enterprise/GHCR/EC2 ni nuevas migraciones productivas. G4 funcional pendiente; código no activado en T2 por esta actuación. No iniciar recuperación NORMAL, PERFORMANCE o ASYNC_QUEUE.

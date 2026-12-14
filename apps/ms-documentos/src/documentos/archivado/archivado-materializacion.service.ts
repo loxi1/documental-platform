@@ -125,6 +125,12 @@ export class ArchivadoMaterializacionService {
        [f.id,n.rutaRelativa,origen.key,f.storage_bucket]);
  }
  async ejecutar(tx:Tx,f:any,n:{rutaRelativa:string;regla:string},periodo:{anio:number;mes:number},ordenPagoId?:number):Promise<void>{
+  // Native identity is domain authority, even when a legacy caller omitted its projection.
+  const native=await tx.unsafe(`SELECT d.id,d.nm_contrato FROM documentos.documentos d
+    JOIN documentos.documentos_archivos a ON a.documento_id=d.id
+    WHERE d.id=$1 AND a.id=$2`,[f.documento_id,f.id]);
+  if(native.length!==1||typeof native[0].nm_contrato!=='boolean')throw new Error('ARCHIVADO_IDENTIDAD_DOCUMENTAL_NO_ACREDITADA');
+  if(f.nm_contrato===true||native[0].nm_contrato)throw new Error('NM_RECUPERACION_COORDINADOR_REQUERIDO');
   if(this.config.get<string>('NODE_ENV')!=='production'&&[546,552,553].includes(Number(f.id)))throw new Error('ARCHIVADO_ARCHIVO_PROTEGIDO');
   const contentType=f.documento_mime??f.metadata?.contentType;
   const ext=extensionArchivadoDesdeMime(contentType);

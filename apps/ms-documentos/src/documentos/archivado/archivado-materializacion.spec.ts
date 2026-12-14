@@ -21,7 +21,7 @@ describe('Materializacion definitiva antes del commit documental',()=>{
   storage={statObject:jest.fn(async()=>({exists:objects.has(dest)})),
    copyObject:jest.fn(async(i:any)=>{events.push('copy');objects.set(i.destinationKey,{sha:i.hashSha256,bytes:i.tamanoBytes,identity:i.operationIdentity})}),
    verifyExistingObject:jest.fn(async(i:any)=>{events.push('verify');expect(objects.get(i.destinationKey)).toEqual({sha,bytes:data.length,identity:i.operationIdentity})})};
-  tx={unsafe:jest.fn(async(q:string)=>{events.push(q.startsWith('UPDATE documentos.documentos_archivos')?'bind':'domain-sql');return[{id:800}]})};
+  tx={unsafe:jest.fn(async(q:string)=>{if(q.includes('SELECT d.id,d.nm_contrato'))return [{id:900,nm_contrato:false}];events.push(q.startsWith('UPDATE documentos.documentos_archivos')?'bind':'domain-sql');return[{id:800}]})};
   service=new ArchivadoMaterializacionService({get:(k:string)=>k==='R2_ACCOUNT_ID'?'devaccount':undefined} as any,storage);
  });
  it('reserva durable, copia y verificacion preceden binding y commit; NAS es postcommit',async()=>{
@@ -31,7 +31,7 @@ describe('Materializacion definitiva antes del commit documental',()=>{
    boundary.registrar(900,800);expect(events).not.toContain('nas');events.push('commit');
   });
   for(const [a,b] of [['reserve-durable','copy'],['copy','verify'],['verify','bind'],['bind','commit'],['commit','nas']])expect(events.indexOf(a)).toBeLessThan(events.indexOf(b));
-  expect(tx.unsafe.mock.calls[0][1][1]).toBe(dest);
+  expect(tx.unsafe.mock.calls.find((c:any)=>c[0].startsWith('UPDATE documentos.documentos_archivos'))[1][1]).toBe(dest);
   expect(objects.has(source)).toBe(true); // source protected until common MOVE cleanup authorization
  });
  it('rollback conserva original y reserva; reintento reutiliza exactamente el destino sin otro PUT',async()=>{
@@ -48,12 +48,12 @@ describe('Materializacion definitiva antes del commit documental',()=>{
  it('fallo de copia o integridad no actualiza el archivo ni elimina original',async()=>{
   storage.copyObject.mockRejectedValue(new Error('io'));
   await expect(service.ejecutar(tx,file,{rutaRelativa:dest,regla:'R1'},{anio:2026,mes:4})).rejects.toThrow('io');
-  expect(tx.unsafe).not.toHaveBeenCalled();expect(objects.has(source)).toBe(true);
+  expect(tx.unsafe.mock.calls.every((c:any)=>c[0].startsWith('SELECT'))).toBe(true);expect(objects.has(source)).toBe(true);
  });
  it('CAS del archivo rechazado impide confirmacion final',async()=>{
-  tx.unsafe.mockResolvedValue([]);
+  tx.unsafe.mockImplementation(async(q:string)=>q.includes('SELECT d.id,d.nm_contrato')?[{id:900,nm_contrato:false}]:[]);
   await expect(service.ejecutar(tx,file,{rutaRelativa:dest,regla:'R1'},{anio:2026,mes:4})).rejects.toThrow('CAS_CONFLICT');
-  expect(tx.unsafe).toHaveBeenCalledTimes(1);expect(objects.has(source)).toBe(true);
+  expect(tx.unsafe.mock.calls.filter((c:any)=>c[0].startsWith('UPDATE'))).toHaveLength(1);expect(objects.has(source)).toBe(true);
  });
  it('versiones V2/V3 usan reservas y claves distintas sin sobrescribir V1',async()=>{
   objects.set(dest,{sha:'original-v1',bytes:99});

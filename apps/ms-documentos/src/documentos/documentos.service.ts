@@ -1,10 +1,11 @@
 import { exigirAdmisionDocumentoFinanciero } from '../documental-v2/finanzas/admision-economica';
+import { observarConflictoNm } from '../documental-v2/nm-observabilidad';
 import { ejecutarConfirmacion } from './archivado/archivado-postcommit';
 import { ArchivadoDocumentalService } from './archivado/archivado-documental.service';
 import type { SqlExecutor } from '../documental-v2/sql-executor';
 import { AlmacenContexto, AlmacenRecuperacionRepository } from './almacen-recuperacion.repository';
 
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException, ForbiddenException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException, ForbiddenException, Optional, Logger, HttpException, ServiceUnavailableException } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout } from 'rxjs';
 import { NatsSubjects } from '@documental/shared';
@@ -37,6 +38,7 @@ type ProcesarArchivoOcrContexto = {
 
 @Injectable()
 export class DocumentosService {
+  private readonly nmRecoveryLogger=new Logger('NmAlmacenRecovery');
   private readonly ocrEnCurso = new Map<string, Promise<any>>();
   constructor(
     private readonly repo: DocumentosRepository,
@@ -769,7 +771,7 @@ export class DocumentosService {
       { token: authorization.slice(7).trim() }).pipe(timeout(10000)));
     if (!auth?.valid) throw new UnauthorizedException('Token inválido');
     const scope = { workspaceId: Number(auth.payload?.workspaceId), clienteDestinoId: Number(auth.payload?.clienteDestinoId),
-      empresa: String(auth.payload?.empresa ?? auth.payload?.empresaCodigo ?? '').trim().toUpperCase() };
+      empresa: String(auth.payload?.empresa ?? auth.payload?.empresaCodigo ?? '').trim().toUpperCase(), actorId:Number(auth.payload?.sub) };
     if (![scope.workspaceId, scope.clienteDestinoId].every(v => Number.isSafeInteger(v) && v > 0) || !scope.empresa)
       throw new ForbiddenException('Workspace incompleto');
     return scope;
@@ -780,14 +782,18 @@ export class DocumentosService {
   }
 
   async confirmarRecuperacionAlmacen(documentoId: number, archivoId: number,
-    input: { contexto: AlmacenContexto; metadata: Record<string, any>; ocrResultadoId?: number | null }, authorization?: string) {
+    input: { contexto: AlmacenContexto; metadata: Record<string, any>; ocrResultadoId?: number | null;grupoGuiaId?:number }, authorization?: string, requestId?:string) {
     const scope = await this.scopeRecuperacionAlmacen(input.contexto, authorization);
     if (![documentoId, archivoId].every(v => Number.isSafeInteger(v) && v > 0)
       || (input.ocrResultadoId != null && (!Number.isSafeInteger(input.ocrResultadoId) || input.ocrResultadoId <= 0)))
       throw new BadRequestException('Identidad del candidato inválida');
     try {
-      return await this.orquestarConfirmacionV2.executeRecuperacionAlmacen(documentoId, archivoId, { ...input, scope });
+      return await this.orquestarConfirmacionV2.executeRecuperacionAlmacen(documentoId, archivoId, { ...input, scope,requestId });
     } catch (error: any) {
+      const observed=observarConflictoNm(error,this.nmRecoveryLogger,'recuperacion-almacen',requestId);
+      if(error instanceof HttpException&&!(error instanceof NotFoundException))throw error;
+      if(observed.recovery)throw new ConflictException({code:observed.nmCode??'NM_CONFLICTO_RECUPERABLE',message:'La operación requiere recuperar o actualizar su estado'});
+      if(observed.sqlstate)throw new ServiceUnavailableException({code:'NM_OPERACION_NO_DISPONIBLE',message:'No se pudo completar la operación documental'});
       if (error?.code === 'OCR_VALIDACION_INVALIDA') throw new BadRequestException({ code: error.code, message: error.message, details: error.details });
       if (/^(ALMACEN_|OCR_|DOCUMENTO_|EXPEDIENTE_|GRUPO_)/.test(String(error?.code ?? '')) || ['40001','40P01'].includes(error?.code) || error instanceof NotFoundException) throw new ConflictException({ code: error.code ?? 'ALMACEN_RECOVERY_CONFLICTO', message: error.message, details: error.details });
       throw error;
