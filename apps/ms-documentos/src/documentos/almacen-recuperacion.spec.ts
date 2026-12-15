@@ -163,3 +163,39 @@ describe('Almacén manual/version transaccionales', () => {
     expect(lifecycle).toEqual(['BEGIN','ROLLBACK']);
   });
 });
+
+describe('B04 targeted Factura version without OCR',()=>{
+ const original={id:212,tipo_documental:'FACTURA',ruc_emisor:'20123456789',serie:'F001',numero:'00012',fecha_emision:'2026-04-01',clave_documental:'TEST|FACTURA|20123456789|F001|00012',vinculos:1};
+ function bound(){return{...candidato('FACTURA',null),versionAdjunta:true,documentoId:212,estadoDocumento:'confirmado',archivoEstado:'subido',origenArchivo:'upload_version_candidata',esVersionActual:false,
+  workspace_id:7,empresa_codigo:'TEST',cliente_destino_id:8,expediente_id:null,
+  archivoMetadata:{origen:'UPLOAD_VERSION_CANDIDATA',documentoIdDestino:212,empresaCodigo:'TEST'}};}
+ it('continues the same bound file and destination with no OCR or new identity',async()=>{
+  const result=await listar(bound(),[original]);expect(result.data[0]).toMatchObject({archivoId:11,documentoId:212,documentoIdDestino:212,ocrResultadoId:null,clasificacion:'IDENTIFICADO',accionSugerida:'AGREGAR_VERSION'});
+  expect((sql as unknown as jest.Mock).mock.calls.at(-1)[0].join('?')).not.toMatch(/INSERT|UPDATE|DELETE/);
+ });
+ it.each([
+  {versionAdjunta:false},{documentoId:213},{estadoDocumento:'pendiente_ocr'},{archivoEstado:'activo'},
+  {origenArchivo:'arbitrary_upload'},{esVersionActual:true},{workspace_id:9},{empresa_codigo:'OTHER'},
+  {cliente_destino_id:9},{expediente_id:10},
+ ])('does not offer continuation with incompatible persisted state %j',async change=>{
+  expect((await listar({...bound(),...change},[original])).data.some(x=>x.accionSugerida==='AGREGAR_VERSION')).toBe(false);
+ });
+ it.each([
+  {documentoIdDestino:999},{origen:'OTHER'},{empresaCodigo:'OTHER'},{versionado:{accion:'AGREGADO_COMO_VERSION'}},
+  {numero:'999'},{serie:'F999'},{rucEmisor:'20999999999'},{rucEmisor:'20123456789',rucProveedor:'20999999999'},{fechaEmision:'2026-05-01'},{claveDocumental:'ANOTHER'},
+ ])('rejects contradictory metadata %j',async metadata=>{
+  const row=bound();row.archivoMetadata={...row.archivoMetadata,...metadata};expect((await listar(row,[original])).data.some(x=>x.accionSugerida==='AGREGAR_VERSION')).toBe(false);
+ });
+ it('no destination, another Factura or ambiguous destination does not authorize by filename/hash',async()=>{
+  for(const destinos of [[],[{...original,id:213}],[original,original],[{...original,clave_documental:'FORGED'}]]){
+   const row={...bound(),filename:'same.pdf',hash_sha256:'a'.repeat(64)};expect((await listar(row,destinos)).data[0]?.accionSugerida).not.toBe('AGREGAR_VERSION');
+  }
+ });
+ it('a provisional invoice without OCR still requires identification',async()=>{
+  expect((await listar(candidato('FACTURA',null),[original])).data[0]).toMatchObject({clasificacion:'PENDIENTE_OCR',accionSugerida:'VALIDAR_MANUAL'});
+ });
+ it('unauthorized group cannot return candidates',async()=>{
+  (sql as unknown as jest.Mock).mockResolvedValue([{autorizados:0,candidatos:[bound()],destinos:[original]}]);
+  await expect(new AlmacenRecuperacionRepository().listar(contexto,scope)).rejects.toThrow();
+ });
+});

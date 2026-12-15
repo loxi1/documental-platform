@@ -56,7 +56,16 @@ export type OcrValidationExpedienteContexto = {
   razonSocialProveedor?: string | null;
 };
 
+type ContextoVisualGuiaNi = {
+  guiaDocumentoId: number;
+  identidadDisponible: boolean;
+  numero?: string;
+  proveedor?: string;
+  ruc?: string;
+};
+
 type OcrValidationModalProps = {
+  contextoGuiaNi?: ContextoVisualGuiaNi;
   open: boolean;
   resultado: unknown;
   fallbackArchivoId?: string | number;
@@ -93,6 +102,14 @@ function mergeOcrFields(current: FormState, incoming: FormState, edited: Set<key
   const merged = { ...incoming };
   for (const key of edited) Object.assign(merged, { [key]: current[key] });
   return merged;
+}
+
+function camposObligatoriosAlmacen(form: FormState): string[] {
+  const tipo = normalizeTipoParaUi(form.tipoDocumental);
+  const requeridos: Array<keyof FormState> = tipo === 'GUIA'
+    ? ['serie', 'numero', 'fechaEmision', 'rucEmisor']
+    : tipo === 'NOTA_INGRESO' ? ['numero', 'fechaEmision'] : [];
+  return requeridos.filter(campo => !String(form[campo] ?? '').trim());
 }
 
 function getProviderRuc(form: FormState): string {
@@ -804,6 +821,7 @@ export function OcrValidationModal({
   resultado,
   fallbackArchivoId,
   expedienteContexto,
+  contextoGuiaNi,
   onClose,
   onSave,
   onConfirm,
@@ -1178,6 +1196,14 @@ const accionesComprasSimplificadas = formularioContexto === "COMPRAS" &&
   function handleConfirm() {
     setActionError(null);
 
+    if (formularioContexto === 'ALMACEN') {
+      const faltantes = camposObligatoriosAlmacen(form);
+      if (faltantes.length) {
+        setActionError(`Completa los campos obligatorios: ${faltantes.map(campo => FIELD_LABELS[campo as keyof FormState] ?? campo).join(', ')}.`);
+        return;
+      }
+    }
+
     if (!expediente.id && !form.codigoExpediente.trim()) {
       setActionError(
         "Selecciona o completa el expediente antes de guardar y confirmar.",
@@ -1269,6 +1295,29 @@ const accionesComprasSimplificadas = formularioContexto === "COMPRAS" &&
                   ? "Consulta el documento y su metadata confirmada. Esta vista no modifica el OCR ni genera auditoría."
                   : "Compara el documento con la metadata detectada. El modal no se cierra hasta confirmar, rechazar o cerrar manualmente."}
             </p>
+            {formularioContexto === 'ALMACEN' &&
+              normalizeTipoParaUi(form.tipoDocumental) === 'NOTA_INGRESO' &&
+              contextoGuiaNi && (
+                <div
+                  aria-label="Guía de Remisión vinculada"
+                  className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <p className="font-semibold text-slate-700 dark:text-slate-200">
+                    Guía de Remisión vinculada
+                  </p>
+                  {contextoGuiaNi.identidadDisponible ? (
+                    <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-slate-600 dark:text-slate-300">
+                      <span><strong>Serie y número:</strong> {contextoGuiaNi.numero || 'No informado'}</span>
+                      <span><strong>Proveedor:</strong> {contextoGuiaNi.proveedor || 'No informado'}</span>
+                      <span><strong>RUC:</strong> {contextoGuiaNi.ruc || 'No informado'}</span>
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-slate-600 dark:text-slate-300">
+                      Guía vinculada #{contextoGuiaNi.guiaDocumentoId}. Identidad documental no disponible.
+                    </p>
+                  )}
+                </div>
+              )}
           </div>
 
           <button

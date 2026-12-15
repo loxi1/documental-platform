@@ -155,6 +155,7 @@ function normalizePublicCode(
 
 function statusForCode(code: SecureUploadPublicErrorCode): number {
   switch (code) {
+    case 'NM_CONFLICTO_RECUPERABLE':
     case 'CARGA_SEGURA_DUPLICATE':
     case 'CARGA_SEGURA_IDEMPOTENCY_CONFLICT':
     case 'CARGA_SEGURA_OPERACION_EN_PROGRESO':
@@ -194,9 +195,19 @@ export function throwSecureUploadError(error: unknown): never {
     const upstream = readRecord(payloadRecord, 'error') ?? payloadRecord;
 
     if (upstream) {
+      if (error.response.status === HttpStatus.CONFLICT &&
+          typeof upstream.code === 'string' &&
+          /^NM_[A-Z0-9_]{1,100}$/.test(upstream.code)) {
+        throw new HttpException({
+          code: 'NM_CONFLICTO_RECUPERABLE',
+          message: 'No se pudo admitir la recepción en el contexto solicitado.',
+          details: null,
+        }, HttpStatus.CONFLICT);
+      }
+
       const code = normalizePublicCode(upstream.code);
 
-      if (code) {
+      if (code && code !== 'NM_CONFLICTO_RECUPERABLE') {
         const rawMessage = readString(upstream, 'message');
         const message =
           rawMessage?.trim() ||

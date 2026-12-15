@@ -695,8 +695,12 @@ describe('CargaSeguraService', () => {
     const pago = (patch: Partial<CargaSeguraCommand> = {}) => command({ canalIngreso: 'WEB_ADMIN_GUIADO',
       tipoDocumental: 'TRANSFERENCIA', tipoRelacion: 'adjunto_transferencia',
       esPrincipal: false, grupoFacturaId: 138, documentoBaseId: 486, ...patch });
+    const buscarReplayEconomico = jest.fn();
+
     function setup(rows: any[] = [row]) {
       sqlMock.mockReset().mockResolvedValue(rows);
+      buscarReplayEconomico.mockReset().mockResolvedValue(null);
+      Object.assign(repository, { buscarReplayEconomico });
       repository.reservar.mockResolvedValue({ kind: 'RESERVED', operacion: operation() } as any);
       repository.marcarAlmacenada.mockResolvedValue(operation({ estado: 'almacenada' }));
       storage.putObject.mockImplementation(async (input: any) => ({ kind: 'CREATED', provider: 'r2',
@@ -737,20 +741,45 @@ describe('CargaSeguraService', () => {
     it('la misma operación completada no genera un segundo PUT ni otra resolución', async () => {
       const service = setup();
       await service.ejecutar(pago());
-      repository.reservar.mockResolvedValue({ kind: 'REPLAYED', operacion: operation({
-        estado: 'completada', documentoId: 100, archivoId: 200 }) } as any);
+      const consultasIniciales = sqlMock.mock.calls.length;
+      expect(consultasIniciales).toBeGreaterThan(0);
+      buscarReplayEconomico.mockResolvedValueOnce(operation({
+        estado: 'completada', documentoId: 100, archivoId: 200 }));
       const replay = await service.ejecutar(pago());
+      expect(buscarReplayEconomico).toHaveBeenCalledTimes(2);
+      expect(repository.reservar).toHaveBeenCalledTimes(1);
       expect(replay).toMatchObject({ kind: 'REPLAYED', documentoId: 100, archivoId: 200 });
       expect(storage.putObject).toHaveBeenCalledTimes(1);
-      expect(sqlMock).toHaveBeenCalledTimes(1);
+      expect(sqlMock).toHaveBeenCalledTimes(consultasIniciales);
     });
-    it('replay completado o fallido: no hay SQL de periodo ni PUT adicional', async () => {
+    it('replay completado sin SQL adicional y fallido con validacion economica, ambos sin PUT', async () => {
       for (const estado of ['completada','fallida'] as const) {
         jest.clearAllMocks();const service = setup();
-        repository.reservar.mockResolvedValue({ kind: 'REPLAYED', operacion: operation({ estado, documentoId: 100, archivoId: 200 }) } as any);
+        const existente = operation({
+          estado, documentoId: 100, archivoId: 200
+        });
+        if (estado === 'completada') {
+          buscarReplayEconomico.mockResolvedValueOnce(existente);
+        }
+        repository.reservar.mockResolvedValue({
+          kind: 'REPLAYED', operacion: existente
+        } as any);
         const result = await service.ejecutar(pago());
         expect(result.kind).toBe(estado === 'completada' ? 'REPLAYED' : 'RECONCILIATION_REQUIRED');
-        expect(sqlMock).not.toHaveBeenCalled();expect(storage.putObject).not.toHaveBeenCalled();
+        if (estado === 'completada') {
+          expect(sqlMock).not.toHaveBeenCalled();
+          expect(repository.reservar).not.toHaveBeenCalled();
+        } else {
+          expect(sqlMock).toHaveBeenCalledTimes(1);
+          const consulta = Array.from(
+            sqlMock.mock.calls[0][0] as TemplateStringsArray
+          ).join('?');
+          expect(consulta).toContain('documentos.obligaciones_snapshot');
+          expect(consulta).toContain('FOR UPDATE OF g FOR SHARE OF p,s,d');
+          expect(repository.reservar).toHaveBeenCalledTimes(1);
+        }
+        expect(storage.putObject).not.toHaveBeenCalled();
+        expect(persistence.persistir).not.toHaveBeenCalled();
       }
     });
   });

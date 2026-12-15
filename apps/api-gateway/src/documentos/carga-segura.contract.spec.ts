@@ -36,6 +36,7 @@ describe('carga-segura.contract', () => {
   it('incluye todos los códigos públicos congelados', () => {
     expect(SECURE_UPLOAD_PUBLIC_ERROR_CODES).toEqual(
       new Set([
+        'NM_CONFLICTO_RECUPERABLE',
         'CARGA_SEGURA_DUPLICATE',
         'CARGA_SEGURA_IDEMPOTENCY_CONFLICT',
         'CARGA_SEGURA_OPERACION_EN_PROGRESO',

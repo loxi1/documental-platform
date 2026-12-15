@@ -469,6 +469,34 @@ function getAlmacenResumen(doc: DocumentoVinculado) {
   };
 }
 
+function resolverContextoVisualGuiaNi(
+  guiaDocumentoId: number | null | undefined,
+  guias: readonly DocumentoVinculado[],
+) {
+  const id = positiveInteger(guiaDocumentoId);
+  if (id === null) return undefined;
+
+  const coincidencias = guias.filter(doc =>
+    getDocumentoId(doc) === String(id) &&
+    getTipoDocumentalDoc(doc) === 'GUIA_REMISION' &&
+    String(doc.estado ?? '').toLowerCase() === 'confirmado'
+  );
+
+  const guia = coincidencias.length === 1 ? coincidencias[0] : null;
+  if (!guia) return { guiaDocumentoId: id, identidadDisponible: false };
+
+  const resumen = getAlmacenResumen(guia);
+  const datos = getAlmacenEditForm(guia);
+
+  return {
+    guiaDocumentoId: id,
+    identidadDisponible: true,
+    numero: resumen.numero,
+    proveedor: resumen.proveedor,
+    ruc: datos.rucProveedor,
+  };
+}
+
 function normalizeAmount(value: string) {
   const normalized = value.replace(/,/g, "").trim();
   return normalized || undefined;
@@ -970,6 +998,7 @@ export function AlmacenExpedienteEditor({ id }: { id: string | number }) {
   const nmAbiertoRef = useRef<{
     operacionId: number; expedienteId: number; documentoBaseId: number; grupoVistaId: number;
     revision: number; confirmacionId: string; ocrResultadoId: number | null;
+    guiaDocumentoId: number | null;
     sello: ConfirmacionCargaAlmacenNm | null;
   } | null>(null);
   const [modalGuiaAbierto, setModalGuiaAbierto] = useState(false);
@@ -1828,6 +1857,9 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
     nmAbiertoRef.current = { operacionId, expedienteId: Number(id), documentoBaseId: contexto.documentoBaseId,
       grupoVistaId: contexto.grupoFacturaId, revision: r.revision, confirmacionId,
       ocrResultadoId: inicial.ocrResultadoId,
+      guiaDocumentoId: tipo === 'NOTA_INGRESO'
+        ? Number(r.contexto.guiaDocumentoId)
+        : null,
       sello: inicial.sellada ? { revision: r.revision, confirmacionId, ocrResultadoId: inicial.ocrResultadoId, metadata: inicial.metadata } : null };
     return { archivoId: r.archivoId, documentoId: r.documentoId, tipoDocumental: tipo,
       ocrResultadoId: inicial.ocrResultadoId, metadata: inicial.metadata } as unknown as ProcesarOcrResultado;
@@ -2603,7 +2635,9 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
                           ? <Button disabled={recuperacionOcupada || modalAbierto} size="sm" onClick={() => void agregarVersionRecuperacionAlmacen(fila)}>Agregar versión</Button>
                           : <Button disabled={recuperacionOcupada || modalAbierto || (fila.tipoDocumental === 'FACTURA' && !fila.ocrResultadoId)} size="sm" onClick={() => void abrirRecuperacionAlmacen(fila)}>Editar</Button>}
                       </div>
-                      {fila.tipoDocumental === 'FACTURA' && !fila.ocrResultadoId ? <p className="mt-2 text-xs text-muted-foreground">Archivo conservado. Sin OCR persistido no se puede verificar su identidad para versionarlo.</p> : null}
+                      {fila.tipoDocumental === 'FACTURA' && !fila.ocrResultadoId ? <p className="mt-2 text-xs text-muted-foreground">{fila.accionSugerida === 'AGREGAR_VERSION'
+                        ? 'Versión pendiente vinculada a esta Factura. Continúa con el mismo archivo, sin otra carga ni OCR.'
+                        : 'Archivo conservado. Sin identidad de destino acreditada no se puede continuar su versión.'}</p> : null}
                     </div>
                   ))}
                 </div>
@@ -2932,6 +2966,17 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
         readOnly={recuperacionAbierta?.soloVer ?? false}
         modo={(nmAbiertoRef.current && !nmAbiertoRef.current.ocrResultadoId) || (recuperacionAbierta && !recuperacionAbierta.fila.ocrResultadoId) ? 'pendiente_manual_almacen' : 'ocr'}
         resultado={resultadoModal}
+        contextoGuiaNi={
+          nmAbiertoRef.current &&
+          nmAbiertoRef.current.expedienteId === Number(id) &&
+          nmAbiertoRef.current.documentoBaseId === documentoBaseId &&
+          nmAbiertoRef.current.grupoVistaId === grupoFacturaId
+            ? resolverContextoVisualGuiaNi(
+                nmAbiertoRef.current.guiaDocumentoId,
+                documentosPorRelacionVisibles.get('adjunto_guia') ?? [],
+              )
+            : undefined
+        }
         fallbackArchivoId={archivoIdModal}
         expedienteContexto={{
           id,

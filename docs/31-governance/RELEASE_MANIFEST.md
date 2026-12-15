@@ -4560,3 +4560,143 @@ C04: observabilidad compartida en entradas nativas e histórica Almacén: reques
 C06: campañas finales disjuntas: 38/38 en5suites R2 +59/59 en4suites afectadas +66/66 en4suites TEMP (163/163 en13suites); otras suites previas válidas se conservan sin sumarlas a ese subtotal. Typecheck exit0 y build TypeScript aislado exit0, sin sobrescribir dist activo. Pruebas reales PostgreSQL y almacenamiento simulado diferenciadas de prueba física DEV autorizada. Fixture físico propio: expediente878, principal267/documentoOC873, Factura contextual874, grupo322; dos PDFs nuevos, Guía875/archivo822/carga653/reserva181 y NI876/archivo823/carga654/reserva182, grupoGuiaId875. R2 cuentaDEV45c5e83f071c47dc00ea3b924b98828e/data-prod, distinta de PROD; NAS192.168.0.198/GESTION-DOCUMENTARIA/_DEV_DOCUMENTAL_PLATFORM. Maestros RECEPCIONES sin periodo y distribuciones por Factura2026/04; identidad/tamaño/SHA256 y lectura institucional PASS.4PUTR2,4PUTNAS,4rename sin reemplazo,0DELETE. Reintentos sin nuevas escrituras físicas, objetos técnicos/maestros R2 y NAS conservados, auditoría y propietarios durables. NASVERIFICADO con trabajoBLOQUEADO por falta de autorización DELETE; no se inventa COMPLETADO ni eliminación acreditada.
 
 Expediente: `/home/loxi1/bbti-evidence/mse34/nm-integrated-corrective-implementation-r1-20261214T153053Z/`. Custodia intentos fallidos y correcciones del instrumento (usuarioSMB por defecto institucional, correlationIdnull, esModuleInterop del tsconfig), sin instalaciones/configuraciones alteradas. Código DEV no activado en servicios: el build aislado no sustituye dist; activación T2 posterior requiere coordinación PO. Sin Enterprise/GHCR/EC2/RDS productivo, commits/pushes, reinicios, reparación22/24 o reintento361. G4_FUNCTIONAL_ACCEPTANCE=PENDING; validación funcional PO no ejecutada. No se inicia NORMAL/ASYNC_QUEUE/PERFORMANCE ni regularización histórica masiva.
+
+### Adenda focal — 14/12/2026 — F01–F06, continuación funcional correctiva
+
+Acción `BBTI_MSE34_NM_FINAL_FUNCTIONAL_CORRECTIVE_R1`. Base local correctiva `9870287edb244fc30e699c0cbb70c84a43c2495b`, misma rama `fix/nm-integrated-corrective-r1`; incremento sin commit ni publicación. La activación anterior y la aceptación PO posterior se conservan en sus recibos: este apartado no sustituye los resultados históricos de C01–C06.
+
+F01: las Facturas con custodia contable N:M original confirmada se distinguen de maestros de recepción y de legacy real. La versión reserva `CUSTODIA_CONTABLE`, período de Factura y grupo canónico antes de copiar, comprobando actor/workspace, empresa/cliente, expediente, principal, período y ruta SQL. Mantiene la planificación exacta antes del COMMIT y el postcommit existente. No convierte documentos Factura en maestros ni omite `NM_PLAN_VERSION_SIN_CUSTODIA`.
+
+F02: continuación tipada de la misma materialización residual, sin cambiar `nm_contrato=false`, contexto reservado, UUID, clasificación o propietario P4. Replay exige identidad completa; sólo se admite planificación DIRECTA con procedencia original contable N:M, archivo/versionado/punteros, ruta/período y dueño exactos. SQL vigente admite esta fuente contable DIRECTA sin exigir el indicador nativo del maestro; no requiere nueva migración. Proyección SELECT READ_ONLY de828/835 comprueba admisión del estado final propuesto y rechazo de procedencia contradictoria; no equivale a ejecutar ni confirmar esos archivos. Recuperación real de828/835 y cualquier modificación de187/194 siguen HOLD, pendiente de autorización específica.
+
+F03: el constructor del payload ya conserva serie/número del formulario; no se acredita que el primer formulario668 estuviera completo. El mismo modal incorpora validación previa de Guía (serie, número, emisión, RUC emisor) y NI (número, emisión), contemplando los aliases GUIA/GUIA_REMISION. No altera OCR, ceros iniciales ni validación backend. F04: NI desde fila y recuperación reutiliza Guía persistida, sin selector de sustitución. SQL0030 exige Guía/reclamación al crear NI; no se fabricó una huérfana ni se añadió un selector para un estado nativo inválido. Una eventual asignación histórica sin Guía exige contexto funcional legítimo y adjudicación, no una reasignación implícita.
+
+F05: corroboración DEV READ_ONLY de15 documentos/19 archivos; grupos324/325 con7/5 distribuciones; Guía882 compartida, relaciones explícitas882→883,886→887 y890→891, sin versiones NI ni asociación activa duplicada. Factura885 conserva clave canónica `BBTEC|FACTURA|20511914125|F001|86972`; cada grupo324/325 tiene un snapshot, importes301.68/800 y pagos0. Se verificaron34 rutas NAS (30 lecturas independientes nuevas,4 pruebas previas coincidentes reutilizadas), sin mutaciones remotas. La aceptación visual/económica PO se recibe del mandato; no se repitieron cargas ni pagos.
+
+F06:80/80 Jest en10 suites focales,5 archivos Node PASS con6 casos nuevos de campos obligatorios y4 de contexto NI comprobados también individualmente; no sumar suites solapadas al subtotal previo163. Typecheck BE/Web PASS y builds aislados TypeScript/Next webpack PASS. Consultas nuevas validadas con controlador PostgreSQL institucional en READ_ONLY,16 contextos negativos rechazados y2 proyecciones residuales; no hubo prueba de COMMIT mutante de la recuperación ni aceptación física de V2 Factura. SQL0030–0037 y manifest de migraciones sin cambios. T2 se observó sin listener; no se arrancó, compiló canónicamente ni reinició. T1/T3/T4 y `.next` activo preservados; los builds sólo escribieron en `/tmp`. Primeros intentos de build aislado fallidos por invocación/configuración efímera preservados, sin instalar dependencias ni cambiar configuración persistente.
+
+Custodia incremental: `/home/loxi1/bbti-evidence/mse34/nm-integrated-corrective-implementation-r1-20261214T153053Z/final-functional-r1-20261214T224900Z/`. Activación canónica y recuperación828/835 requieren autorizaciones separadas. Sin DELETE, escrituras reales R2/NAS, cambios SQL, commit/push, Enterprise/GHCR/EC2 o producción. `G4_FUNCTIONAL_ACCEPTANCE=PENDING`; `ONE_INTEGRATED_RELEASE=PRESERVE`.
+
+### Continuación integrada — 15/12/2026 — preflight R5, B03/B04
+
+Misma acción `BBTI_MSE34_FACTURA_VERSION_CONTROLLED_RECOVERY_PREFLIGHT_R1`, rama y HEAD correctivos. PO restableció el contenedor PostgreSQL DEV existente, sin recreación ni migración. Codex corroboró la conexión READ_ONLY a172.29.0.2/gestion_documental_g2_prodclone_20261028/bbti_lab3005_app, reservas187/194 completas sin cambios, propietario P4 único, originales825/834 actuales y candidatas828/835 sin confirmar, sin lease/intento DELETE ni locks físicos/transacciones activas en el snapshot. No se convierte esa observación puntual en garantía de quiescencia futura.
+
+B04: el listado exigía OCR para identificar incluso una candidata de versión ya dirigida y vinculada a la propia Factura confirmada; resultaba VALIDAR_MANUAL y la UI deshabilitaba Editar. La proyección ahora admite únicamente continuación de FACTURA confirmada del grupo autorizado con versionAdjunta persistida, archivo subido/no actual, procedencia `upload_version_candidata`/`UPLOAD_VERSION_CANDIDATA`, empresa/cliente/workspace concordantes, destino explícito idéntico y clave fiscal canónica íntegra. Metadata comercial contradictoria, destinos ambiguos/ajenos, archivo ya versionado o sin identidad acreditable no habilitan esa vía. Provisionales sin OCR y la recuperación con OCR conservan su contrato. No es detección de duplicidad sin OCR.
+
+Se reutiliza el botón y endpoint existentes Agregar versión; el writer revalida el mismo listado bajo su transacción y mantiene F01/F02, CAS, custodia y propietario permanente. No crea upload/OCR/documento/reserva alternativa para acceder a la acción. La UI muestra que continúa el mismo archivo, en lugar de exigir OCR a la candidata ya identificada. El cuerpo de esta acción ordinaria conserva su tipoVersion `evidencia` y contexto explícito; no altera la identidad ni el número de versión. No se habilita Editar ni se añade pantalla o endpoint.
+
+Validación focal:85/85 Jest en4suites,20/20 casos Node Web, typechecks y builds aislados BE/Next webpack PASS. El código propuesto consultó los datos reales en READ_ONLY:828→878 y835→884 devuelven IDENTIFICADO/AGREGAR_VERSION, OCRNULL, sin modificar los testigos. Es una prueba de proyección, no una confirmación ni aceptación PO de V2. La activación canónica se prepara con puerto libre, build institucional y comparación SHA256 de dist, reutilizando el arranque T2 que exige DELETE documental false/false y conserva CSVtrue; su ejecución y resultado efectivo se acreditan en el recibo de continuación. Web nativo DEV consume el cambio mínimo por su mecanismo habitual; no se sobrescribió su .next con un build canónico activo.
+
+Expediente de continuidad integrado: `final-functional-r1-20261214T224900Z/controlled-recovery-preflight-r1-20261214T232105Z/continuation-r5-20261215T135902Z/`, bajo el mismo padre. Se conservan los recibos NO_GO históricos R4 y la observación del respaldo que ya contenía los flagsfalse. Política efectiva documental sin DELETE, CSV independiente, SQL0030–0037 inmutable, sin nuevas migraciones, commit/push o producción. Recuperaciones reales828 y835 siguen HOLD hasta autorización explícita y secuencial posterior. `G4_FUNCTIONAL_ACCEPTANCE=PENDING`.
+### Adenda focal R6 — favicon institucional — 15/12/2026
+
+Se integra la sustitución de `apps/web-admin/src/app/favicon.ico` por los bytes institucionales de `public/favicon.ico`, ya presente al retomar la actuación. SHA256 común: `8f747692e4c46623a1794a8e57e14e3c7f00a21f9adbb507a459ee6ce68bcad7`. La URL exacta de icono emitida por `/login` fue comprobada: HTTP200, image/x-icon,14135 bytes, hash coincidente. Los cuatro assets públicos PO permanecen íntegros; no se cambió layout ni se reinició Web. Aceptación visual de pestaña pendiente PO. Inventario diferenciado: doce archivos N:M anteriores + favicon + nota de continuidad. Detalle y pendientes en `docs/31-governance/NM_R6_FAVICON_CONTINUITY_2026-12-15.md`. Recuperaciones828/835 no repetidas, reservas187/194 preservadas, aceptación funcional835 pendiente; validaciones funcionales y Git asumidas por MSE3.4/PO. Sin DELETE, migraciones ni producción. `G4_FUNCTIONAL_ACCEPTANCE=PENDING`.
+
+### Cierre documental integrado MSE3.4 — 15/12/2026
+
+ACTION=BBTI_MSE34_INTEGRATED_DOCUMENTARY_CLOSURE_R1. RESULT=DOCUMENTARY_CLOSURE_PASS_WITH_OBSERVATIONS. SOURCE: fix/nm-integrated-corrective-r1 /9870287edb244fc30e699c0cbb70c84a43c2495b; main91e57812a0e027b9ccd68a9fdf3637188cdd953b. Enterprise de referencia:ec682734e900a6de17d7f3ab0abfba9fdd8e55c0, sin modificación. Se consolidan C01–C06, F01–F05, B01–B04/R5/R6 y CF01–CF05 en el [legado integral](LEGADO_INTEGRAL_CONTINUIDAD_MSE34_BBTI_2026-12-15_R1.md).
+
+Inventario de entrada:20 archivos (15 modificados y5 nuevos). Cierre:21 por el legado nuevo; se conservan todos los anteriores. Snapshot y hashes completos externos incluyen archivos nuevos. No usar git diff --stat como inventario completo. No hay cambios funcionales o SQL por esta edición.
+
+0037 DEV aplicada por runner; SHA25651a54274d5a7f5327e9108de22038fc5089f552d1d72dcf8ab5aef93e486885b, OID/propietario/ACL/search_path conservados.0030–0036 están congeladas y aplicadas en PROD según antecedentes.0037 PROD permanece pendiente de autorización y preflight.
+
+C01: no-op estable con anclas. C02: aislamiento legacy/nativo. C03: recuperación de identidad reservada. C04: observabilidad sanitizada. C05: propiedad permanente y reparación separada. C06:163/163 Jest en13 suites disjuntas, PostgreSQL real/concurrencia y físico DEV (4PUT R2,4PUT NAS,4rename,0DELETE). F/R5 posteriores:85/85 Jest en4 suites y20/20 Node Web, con solapamiento; no sumarlos automáticamente. Typechecks/builds acreditan sus snapshots, no el Gateway/CF04 posterior por herencia. CF04:13/13/typecheckWeb/diff PASS comunicados por MSE, sin log adjunto. No se localizó el log de ejecución de la suite Gateway CF01; sus cinco casos y contrato están presentes, sin inventar PASS.
+
+Recuperación real835→828 acreditada, sin replay.828/doc878/grupo323/reserva187 conserva825V1,828V2,UUID/clasefalse/P4/P5DIRECTA;835/doc884/grupo324/reserva194 conserva834V1,835V2 y su propiedad. NAS828:225061bytes/SHA c9a3c626a2592caeb9326d9fdbc815f6ebb7da2a1b8fc6acb0ea3a0ce762db5d; NAS835:221024bytes/SHA9ebcd4f38af75965355ab0e8dc152a12c7f7de4117465c4f2f6467732e5e6a3f. R2 técnico/semántico preservados, cero DELETE. La disponibilidad NAS es independiente de COMPLETADO.
+
+PO aceptó828 previamente y ahora responde PASS para835, favicon y nueva FacturaV2 preventiva. Identificadores y postcheck específico de esa nueva prueba no fueron aportados; no se convierte su aceptación en validación técnica independiente ni productiva.
+
+CF01 conserva409 NM sanitizado sin convertir500 por coincidencia de código. CF02 registra NM_ADMISSION_CONFLICT con contexto/requestId/SQLSTATE/constraint filtrado. CF03:NI674/Guía892/grupo324/000009939 PASS_PO posterior, sin causa histórica del500/409 determinada. CF04 muestra identidad de Guía sólo lectura, sin selector/payload/HTTP nuevo; PO CONFORME para GuíaE001-0004161/896, SOLTRAK/RUC20511914125, NI000009940/op676/doc897/file848; confirmaciónb77ba7cb-ba5b-4d9e-b8b0-20be01a0eb81 y request4bc9502a-84f1-4716-bea8-52cf9fbb646f. CF05 CLOSED_PASS_WITH_OBSERVATIONS:25P01 ROOT_CAUSE=NOT_DETERMINED; TmpRepository preserva error original y sesiones inciertas fail-closed. No supresión de advertencias ni relación causal acreditada con NI.
+
+Observaciones:82845.904s now→HTTP,38.011s P5→HTTP, CLAIM NAS8ms después y primera verificación1.242s después del CLAIM; no medición causal de COMMIT o inicio del request. Respuesta HTTP con storage_key técnico anterior frente a DB/física semánticos. Respaldo env ya false no prueba el estado anterior. Favicon institucional SHA8f747692e4c46623a1794a8e57e14e3c7f00a21f9adbb507a459ee6ce68bcad7 servido por URL HTML exacta/200/image-x-icon/14135bytes; assets PO preservados.
+
+DEV conserva R2_NAS_DEV_DELETE_ENABLED=false y R2_NAS_DEV_DELETE_NEW_CONFIRMED=false; CSV independiente. Arranque T2 protegido existente referenciado en legado, sin nuevos PID/timers/servicios. NI526/file519/op361/reservas22/24 fuera de alcance, sin reparación/reintento. Recuperación integral futura, regularización histórica Guía–NI y PERFORMANCE/ASYNC_QUEUE separados; DA01–DA08 son propuestas, no implementación.
+
+R3: diez manuales reconciliados, nueve actualizados por adendas y08 preservado. Inventarios, diffs, hashes y ZIP para Bibliotecario en el expediente; recepción/indexación requieren recibo. SOURCE→Enterprise→GHCR4/4→EC2 exige autorización MSE Actual y cierre Git MSE3.4/PO. No commits/digests futuros inventados. Rollback de imágenes condicionado a esquema y estado; COMMIT incierto se concilia READ_ONLY antes de reintentar, sin restore automático. Este correctivo no está publicado ni desplegado por esta acción.
+
+G4_FUNCTIONAL_ACCEPTANCE=PENDING_INSTITUTIONAL_CONSOLIDATION; PRODUCTION_CLOSURE=NO; PROMOTION_AUTHORIZED=NO.
+
+Expediente: `/home/loxi1/bbti-evidence/mse34/integrated-documentary-closure-r1-20261215T160315Z`. RETURN_RECEIPT, matriz de cobertura, inventario completo, delta R3, MANIFEST.sha256 y paquete Bibliotecario constituyen la custodia actual. Los recibos previos mantienen estados históricos; esta adenda supera exclusivamente los pendientes acreditados por evidencia posterior.
+
+## MSE 3.4 — Validación final SOURCE 2026-12-15 R1
+
+ACTION=BBTI_MSE34_FINAL_SOURCE_VALIDATION_R1
+
+### Identidad del candidato
+
+- Rama: fix/nm-integrated-corrective-r1.
+- HEAD base: 9870287edb244fc30e699c0cbb70c84a43c2495b.
+- Inventario previo a la adenda: 21 archivos.
+- Cierre documental Codex: ACCEPTED_WITH_OBSERVATIONS.
+
+### Validación técnica definitiva
+
+| Componente | Pruebas | Typecheck | Build |
+|---|---:|---|---|
+| API Gateway | 129/129 | PASS | PASS |
+| MS Documentos | 302/302 | PASS | PASS |
+| Web Admin | 33/33 | PASS | PASS |
+| Total | 464/464 | 3/3 PASS | 3/3 PASS |
+
+- Jest: 28 suites satisfactorias.
+- Node: 33 pruebas satisfactorias.
+- Git diff --check: PASS.
+- Build Web aislado mediante invocación directa de Next.js con Node.
+- Intento anterior mediante pnpm abortado para preservar dependencias SOURCE.
+- Sin reinstalación de dependencias ni reinicio de servicios.
+- Sin intervención sobre el directorio .next activo.
+
+### Postcheck preventivo Factura V2
+
+Base DEV: gestion_documental_g2_prodclone_20261028.
+
+Consultas ejecutadas mediante transacciones READ ONLY.
+
+Las reservas históricas 187 y 194, correspondientes a los archivos
+828 y 835, conservan CUSTODIA_CONTABLE y nm_contrato=false.
+Ambas presentan NAS VERIFICADO y trabajo REINTENTABLE.
+
+La clasificación histórica se preserva conforme al contrato
+de recuperación. No se autoriza reclasificación.
+
+No se identificó una nueva reserva de Factura V2 posterior
+al correctivo preventivo en las consultas realizadas.
+
+PREVENTIVE_IMPLEMENTATION=PASS
+AUTOMATED_REGRESSION=PASS
+NEW_FACTURA_V2_PERSISTENCE_POSTCHECK=NOT_ACCREDITED
+
+La observación debe permanecer explícita para MSE Actual.
+No constituye evidencia de fallo del correctivo preventivo,
+pero tampoco acredita su ejecución física en una nueva V2.
+
+### Observaciones y restricciones
+
+- CF05: CLOSED_PASS_WITH_OBSERVATIONS.
+- Causa histórica de advertencia 25P01: NOT_DETERMINED.
+- Causa del rechazo histórico NI: NOT_DETERMINED.
+- Reparación productiva NI526/archivo519/operación361:
+  acción independiente, no autorizada por este cierre.
+- Preservar protección DELETE documental DEV.
+- No modificar migraciones acreditadas.
+- No repetir campañas ya acreditadas sin nueva evidencia.
+
+### Custodia de evidencia
+
+Expediente:
+
+~/bbti-evidence/mse34/integrated-documentary-closure-r1-20261215T160315Z/mse-final-validation/
+
+### Adjudicación
+
+FINAL_TECHNICAL_VALIDATION=PASS
+FINAL_SOURCE_REVIEW=PASS_WITH_OBSERVATIONS
+CODEX_NEW_INTERVENTION_REQUIRED=NO
+
+Commit, integración SOURCE main, push y promoción institucional
+permanecen pendientes de sus respectivas acreditaciones.
+
+ONE_INTEGRATED_RELEASE=MANDATORY
+
+Esta adenda no constituye autorización de despliegue ni
+aceptación funcional productiva.

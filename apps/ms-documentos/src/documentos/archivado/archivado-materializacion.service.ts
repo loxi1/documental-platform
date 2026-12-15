@@ -1,10 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { sql } from '@documental/database';
 import { R2CargaSeguraStorage } from '../carga-segura/carga-segura.storage';
-import { ArchivadoRepository, ArchivadoSql } from './archivado.repository';
+import { ArchivadoRepository, ArchivadoSql, ReservaArchivado } from './archivado.repository';
 import { extensionArchivadoDesdeMime } from './archivado-nomenclatura';
 import { conExclusionFisica } from './archivado-exclusion';
 
@@ -124,7 +124,47 @@ export class ArchivadoMaterializacionService {
          AND (storage_key=$3 OR destino_storage_key=$3 OR metadata->>'destinoReservado'=$3)`,
        [f.id,n.rutaRelativa,origen.key,f.storage_bucket]);
  }
- async ejecutar(tx:Tx,f:any,n:{rutaRelativa:string;regla:string},periodo:{anio:number;mes:number},ordenPagoId?:number):Promise<void>{
+ private async custodiaFacturaNm(tx:Tx,f:any,ruta:string,periodo:{anio:number;mes:number},actor?:{actorId:number;workspaceId?:number}):Promise<number|undefined>{
+  if(f.tipo_documental!=='FACTURA')return undefined;
+  // A Factura is not a reception master. Its original accounting custody is the authority.
+  const originales=await tx.unsafe(`SELECT a.reserva_id,a.contexto->>'grupoFacturaId' AS grupo_id
+    FROM documentos.archivados_documentales a
+    WHERE a.documento_id=$1 AND a.nm_contrato AND a.nm_clase='CUSTODIA_CONTABLE'
+      AND a.confirmado_en IS NOT NULL ORDER BY a.version,a.id`,[f.documento_id]);
+  if(!originales.length)return undefined; // genuinely historical accounting keeps its original writer
+  const grupos=[...new Set(originales.map(a=>Number(a.grupo_id)))];
+  if(grupos.length!==1||!Number.isSafeInteger(grupos[0])||grupos[0]<=0||!actor?.actorId||!actor.workspaceId)
+    throw new ConflictException('NM_VERSION_FACTURA_CONTEXTO_NO_ACREDITADO');
+  const rows=await tx.unsafe(`SELECT g.id FROM documentos.grupos_factura g
+    JOIN documentos.documentos factura ON factura.id=g.factura_documento_id
+    JOIN documentos.documentos_operativos_principales p ON p.id=g.documento_operativo_principal_id
+    JOIN documentos.contenedores_operativos c ON c.id=p.contenedor_operativo_id
+    JOIN auth.usuario_workspaces w ON w.id=$3 AND w.usuario_id=$2 AND w.estado='activo'
+      AND w.empresa_codigo=c.empresa_codigo AND w.cliente_destino_id=c.cliente_destino_id
+    JOIN core.sistemas s ON s.id=w.sistema_id AND s.codigo='DOCUMENTAL' AND s.estado='activo'
+    WHERE g.id=$1 AND g.factura_documento_id=$4 AND g.estado<>'anulado'
+      AND bbti_nm.nm_fase_efectiva(g.origen_obligacion,g.nm_fase,g.factura_documento_id)='CON_FACTURA'
+      AND factura.estado='confirmado' AND factura.tipo_documental='FACTURA'
+      AND p.estado='activo' AND p.es_principal_activo AND p.tipo_principal IN ('OC','OS') AND c.estado='activo'
+      AND c.empresa_codigo=$5 AND c.cliente_destino_id=$6 AND c.expediente_v1_id=$7
+      AND extract(year FROM factura.fecha_emision)=$8 AND extract(month FROM factura.fecha_emision)=$9
+      AND (w.vigencia_desde IS NULL OR w.vigencia_desde<=current_date)
+      AND (w.vigencia_hasta IS NULL OR w.vigencia_hasta>=current_date)
+      AND $10::text=bbti_nm.nm_ruta_contable(factura.id,g.id,$11::integer,$12::text)
+      AND EXISTS(SELECT 1 FROM documentos.archivados_documentales a
+        WHERE a.documento_id=factura.id AND a.nm_contrato AND a.nm_clase='CUSTODIA_CONTABLE'
+          AND a.confirmado_en IS NOT NULL AND a.contexto->>'grupoFacturaId'=g.id::text
+          AND a.empresa_codigo=c.empresa_codigo AND a.cliente_destino_id=c.cliente_destino_id
+          AND a.expediente_id=c.expediente_v1_id AND a.r2_cuenta=$13 AND a.r2_bucket=$14)
+    FOR SHARE OF g,p,c,factura,w,s`,[grupos[0],actor.actorId,actor.workspaceId,f.documento_id,f.empresa_codigo,
+      f.cliente_destino_id,f.expediente_id,periodo.anio,periodo.mes,ruta,f.version,
+      extensionArchivadoDesdeMime(f.documento_mime??f.metadata?.contentType),
+      this.config.get<string>('R2_ACCOUNT_ID')||this.config.get<string>('CLOUDFLARE_ACCOUNT_ID'),f.storage_bucket]);
+  if(rows.length!==1)throw new ConflictException('NM_VERSION_FACTURA_CONTEXTO_NO_ACREDITADO');
+  return grupos[0];
+ }
+ async ejecutar(tx:Tx,f:any,n:{rutaRelativa:string;regla:string},periodo:{anio:number;mes:number},ordenPagoId?:number,
+   actor?:{actorId:number;workspaceId?:number}):Promise<void>{
   // Native identity is domain authority, even when a legacy caller omitted its projection.
   const native=await tx.unsafe(`SELECT d.id,d.nm_contrato FROM documentos.documentos d
     JOIN documentos.documentos_archivos a ON a.documento_id=d.id
@@ -135,21 +175,43 @@ export class ArchivadoMaterializacionService {
   const contentType=f.documento_mime??f.metadata?.contentType;
   const ext=extensionArchivadoDesdeMime(contentType);
   if(ext==='SIN_REGLA'||!n.rutaRelativa.endsWith('.'+ext))throw new Error('ARCHIVADO_FORMATO_NO_COINCIDE');
+  const grupoFacturaId=await this.custodiaFacturaNm(tx,f,n.rutaRelativa,periodo,actor);
   const session=this.session.getStore();
-  if(!session)return this.conSesion(()=>this.ejecutar(tx,f,n,periodo,ordenPagoId));
+  if(!session)return this.conSesion(()=>this.ejecutar(tx,f,n,periodo,ordenPagoId,actor));
   const cuenta=this.config.get<string>('R2_ACCOUNT_ID')||this.config.get<string>('CLOUDFLARE_ACCOUNT_ID');
   if(!cuenta)throw new Error('ARCHIVADO_R2_CUENTA_NO_CONFIGURADA');
   const reservaId=identidad(['MATERIALIZACION_CONFIRMADA',cuenta,f.storage_bucket,Number(f.id),n.rutaRelativa]);
   const origen={bucket:f.storage_bucket,key:f.storage_key};
-  const reserva={reservaId,empresa:f.empresa_codigo,clienteId:Number(f.cliente_destino_id),
+  let reserva:ReservaArchivado={reservaId,empresa:f.empresa_codigo,clienteId:Number(f.cliente_destino_id),
    expedienteId:f.expediente_id==null?null:Number(f.expediente_id),workspaceId:f.workspace_id==null?null:Number(f.workspace_id),
    contexto:{origen:'MATERIALIZACION_CONFIRMADA',modo:'NUEVO',archivoId:Number(f.id),documentoId:Number(f.documento_id),
-    origenMaterializacion:origen,...(ordenPagoId?{ordenPagoId}:{})},regla:n.regla,anio:periodo.anio,mes:periodo.mes,
+    origenMaterializacion:origen,...(ordenPagoId?{ordenPagoId}:{}),...(grupoFacturaId?{grupoFacturaId}:{})},
+   ...(grupoFacturaId?{nmContrato:true as const,nmClase:'CUSTODIA_CONTABLE' as const}:{}),regla:n.regla,anio:periodo.anio,mes:periodo.mes,
    cuenta,bucket:f.storage_bucket,key:n.rutaRelativa,sha256:f.hash_sha256,bytes:Number(f.bytes),
    nasDestino:this.config.get<string>('R2_NAS_DESTINATION')||'SYNOLOGY_DEV',ruta:n.rutaRelativa,
    actorId:f.creado_por==null?null:Number(f.creado_por)};
   // No uncommitted document/file FK is introduced here; only the physical identity is reserved.
-  await transaccionReservaDurable(session,()=>new ArchivadoRepository(adapter(session)).reservar(reserva),()=>{this.retenidas.add(session)});
+  await transaccionReservaDurable(session,async()=>{
+   if(grupoFacturaId&&f.origen_archivo==='upload_version_candidata'&&Number(f.version)>1){
+    // Continue only this pre-existing, unconfirmed materialization. Never reclassify it or change its owner.
+    const residual=await session.unsafe(`SELECT a.reserva_id FROM documentos.archivados_documentales a
+      JOIN bbti_nm.destinos_fisicos_documentales p ON p.id=a.reserva_id
+        AND p.propietario_tipo='ARCHIVADO' AND p.archivado_propietario=a.reserva_id
+        AND p.nas_destino=a.nas_destino AND p.ruta_original=a.ruta_relativa
+        AND p.sha256=a.sha256 AND p.tamano_bytes=a.tamano_bytes
+      WHERE a.reserva_id=$1::uuid AND NOT a.nm_contrato AND a.nm_clase='CUSTODIA_CONTABLE'
+        AND a.confirmado_en IS NULL AND a.archivo_id IS NULL AND a.documento_id IS NULL AND a.version IS NULL
+        AND a.contexto->>'origen'='MATERIALIZACION_CONFIRMADA' AND a.contexto->>'modo'='NUEVO'
+        AND a.contexto->>'archivoId'=$2::text AND a.contexto->>'documentoId'=$3::text`,
+      [reservaId,String(f.id),String(f.documento_id)]);
+    if(residual.length===1){
+     const {grupoFacturaId:_grupo,...contexto}=reserva.contexto;
+     reserva={...reserva,nmContrato:false,nmClase:'CUSTODIA_CONTABLE',anio:periodo.anio,mes:periodo.mes,contexto};
+    }
+   }
+   // Full replay equality (physical identity, bytes, actor, context, period, class) still applies.
+   await new ArchivadoRepository(adapter(session)).reservar(reserva);
+  },()=>{this.retenidas.add(session)});
   const lock=session;
   {
    const keys=[origen.key,n.rutaRelativa].sort();

@@ -125,9 +125,36 @@ export class ArchivadoRepository {
       bbti_nm.nm_ruta_contable(a.documento_id,$1::bigint,a.version,substring(a.ruta_relativa FROM '[.](pdf|png|jpg)$')) AS ruta
       FROM documentos.grupos_factura g JOIN documentos.documentos factura ON factura.id=g.factura_documento_id
       JOIN documentos.archivados_documentales a ON a.empresa_codigo=$2::text AND a.cliente_destino_id=$3::integer
-        AND a.expediente_id=$4::bigint AND a.nm_contrato AND a.confirmado_en IS NOT NULL
+        AND a.expediente_id=$4::bigint AND a.confirmado_en IS NOT NULL
       JOIN documentos.documentos d ON d.id=a.documento_id AND d.estado='confirmado'
       WHERE g.id=$1::bigint AND factura.estado='confirmado' AND factura.tipo_documental='FACTURA'
+        AND (a.nm_contrato OR (
+          -- Typed continuation of the same legacy materialization; never reclassify/adopt a P4 owner.
+          d.id=factura.id AND d.tipo_documental='FACTURA' AND a.nm_clase='CUSTODIA_CONTABLE'
+          AND a.contexto->>'origen'='MATERIALIZACION_CONFIRMADA' AND a.contexto->>'modo'='NUEVO'
+          AND a.contexto->>'archivoId'=a.archivo_id::text AND a.contexto->>'documentoId'=a.documento_id::text
+          AND a.periodo_anio=extract(year FROM factura.fecha_emision)::integer
+          AND a.periodo_mes=extract(month FROM factura.fecha_emision)::integer
+          AND a.r2_key=a.ruta_relativa
+          AND a.ruta_relativa=bbti_nm.nm_ruta_contable(d.id,g.id,a.version,substring(a.ruta_relativa FROM '[.](pdf|png|jpg)$'))
+          AND EXISTS(SELECT 1 FROM documentos.documentos_archivos f WHERE f.id=a.archivo_id
+            AND f.documento_id=d.id AND f.version=a.version AND f.hash_sha256=a.sha256
+            AND f.storage_bucket=a.r2_bucket AND f.storage_key=a.r2_key
+            AND f.origen_archivo='upload_version_candidata'
+            AND f.metadata#>>'{versionado,accion}'='AGREGADO_COMO_VERSION'
+            AND f.metadata#>>'{archivadoReserva,reservaId}'=a.reserva_id::text
+            AND f.metadata->'archivadoOrigenTecnico'=a.contexto->'origenMaterializacion')
+          AND EXISTS(SELECT 1 FROM bbti_nm.destinos_fisicos_documentales owner
+            WHERE owner.id=a.reserva_id AND owner.propietario_tipo='ARCHIVADO'
+              AND owner.archivado_propietario=a.reserva_id AND owner.nas_destino=a.nas_destino
+              AND owner.ruta_original=a.ruta_relativa AND owner.sha256=a.sha256 AND owner.tamano_bytes=a.tamano_bytes)
+          AND EXISTS(SELECT 1 FROM documentos.archivados_documentales original
+            WHERE original.documento_id=d.id AND original.nm_contrato AND original.nm_clase='CUSTODIA_CONTABLE'
+              AND original.confirmado_en IS NOT NULL AND original.version<a.version
+              AND original.contexto->>'grupoFacturaId'=g.id::text
+              AND original.empresa_codigo=a.empresa_codigo AND original.cliente_destino_id=a.cliente_destino_id
+              AND original.expediente_id=a.expediente_id AND original.r2_cuenta=a.r2_cuenta AND original.r2_bucket=a.r2_bucket)
+        ))
         AND d.tipo_documental IN ('OC','OS','GUIA_REMISION','NOTA_INGRESO','FACTURA','TRANSFERENCIA','PAGO_TRANSFERENCIA','DETRACCION','PAGO_DETRACCION')
         AND jsonb_array_length(bbti_nm.nm_justificaciones(g.id,d.id,
           extract(year FROM factura.fecha_emision)::integer,extract(month FROM factura.fecha_emision)::integer))>0

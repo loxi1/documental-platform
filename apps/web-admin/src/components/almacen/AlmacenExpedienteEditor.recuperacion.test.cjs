@@ -165,3 +165,22 @@ test('confirmación exitosa invalida el contador del documento maestro con ident
  assert.ok(calls.query.some(key=>key[0]==='almacen-documento-versiones-contador'&&key[1]==='828'));
  assert.deepEqual(calls.open,[false]);
 });
+
+test('B04 bound invoice without OCR uses the existing version action and preserves file/document/context', async () => {
+  const { context,calls } = setup();
+  const pending={...fila,tipoDocumental:'FACTURA',documentoId:212,archivoId:828,ocrResultadoId:null,documentoIdDestino:212,accionSugerida:'AGREGAR_VERSION'};
+  await context.agregarVersionRecuperacionAlmacen(pending);
+  assert.equal(calls.version.length,1);assert.equal(calls.version[0][0],212);assert.equal(calls.version[0][1],828);
+  assert.equal(calls.version[0][2].recuperacionAlmacen.documentoIdCandidato,212);
+  assert.equal(calls.version[0][2].recuperacionAlmacen.contexto,contexto);
+  assert.equal(calls.save+calls.confirm,0);assert.ok(calls.query.length>0);
+});
+test('B04 missing target identity does not trigger version, upload or OCR', async () => {
+  const { context,calls } = setup();
+  await context.agregarVersionRecuperacionAlmacen({...fila,tipoDocumental:'FACTURA',ocrResultadoId:null,accionSugerida:'VALIDAR_MANUAL',documentoIdDestino:null});
+  assert.equal(calls.version.length+calls.save+calls.confirm,0);
+});
+test('B04 actionable targeted candidate is not labelled as requiring new OCR', () => {
+  assert.match(text,/fila.accionSugerida === 'AGREGAR_VERSION'\s*\? 'Versión pendiente vinculada a esta Factura/);
+  assert.match(text,/Continúa con el mismo archivo, sin otra carga ni OCR/);
+});

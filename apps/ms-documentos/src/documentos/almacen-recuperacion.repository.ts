@@ -2,6 +2,7 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { sql } from '@documental/database';
 import type { SqlExecutor } from '../documental-v2/sql-executor';
 import { buildClaveDocumental, identidadFacturaPendiente } from './identidad-documental';
+import { exigirIdentidadVersionNm } from './nm-identidad-version';
 
 export type AlmacenScope = { workspaceId: number; empresa: string; clienteDestinoId: number };
 export type AlmacenContexto = { expedienteId: number; grupoFacturaId: number; documentoBaseId: number; facturaDocumentoId: number };
@@ -44,6 +45,7 @@ export class AlmacenRecuperacionRepository {
             AND d.id = ${contexto.facturaDocumentoId} AND a.estado = 'subido'
             AND a.es_version_actual = false AND a.origen_archivo = 'upload_version_candidata'
             AND a.metadata->>'documentoIdDestino' = d.id::text) AS "versionAdjunta",
+          a.estado AS "archivoEstado", a.origen_archivo AS "origenArchivo", a.es_version_actual AS "esVersionActual",
           a.workspace_id, a.empresa_codigo, a.cliente_destino_id, a.expediente_id,
           (SELECT COUNT(*)::int FROM documentos.documentos_archivos v
             WHERE v.documento_id = d.id AND v.es_version_actual = true) AS actuales,
@@ -71,7 +73,8 @@ export class AlmacenRecuperacionRepository {
           AND NOT EXISTS (SELECT 1 FROM documentos.expediente_documentos ed
             WHERE ed.documento_id = d.id AND ed.expediente_id <> ${contexto.expedienteId})
       ), destinos AS (
-        SELECT d.id, d.clave_documental, d.tipo_documental, COUNT(*) OVER (PARTITION BY d.id) AS vinculos
+        SELECT d.id, d.clave_documental, d.tipo_documental, d.numero, d.serie, d.ruc_emisor, d.fecha_emision,
+          COUNT(*) OVER (PARTITION BY d.id) AS vinculos
         FROM documentos.grupo_factura_documentos m JOIN documentos.documentos d ON d.id = m.documento_id
         WHERE EXISTS (SELECT 1 FROM contexto) AND m.grupo_factura_id = ${contexto.grupoFacturaId}
           AND m.estado <> 'anulado' AND m.tipo_relacion = 'adjunto_guia'
@@ -84,7 +87,7 @@ export class AlmacenRecuperacionRepository {
           AND NOT EXISTS (SELECT 1 FROM documentos.grupo_factura_documentos otro
             WHERE otro.documento_id = d.id AND otro.estado <> 'anulado' AND otro.grupo_factura_id <> ${contexto.grupoFacturaId})
         UNION ALL
-        SELECT d.id, d.clave_documental, d.tipo_documental, 1::bigint AS vinculos
+        SELECT d.id, d.clave_documental, d.tipo_documental, d.numero, d.serie, d.ruc_emisor, d.fecha_emision, 1::bigint AS vinculos
         FROM documentos.documentos d
         WHERE EXISTS (SELECT 1 FROM contexto) AND d.id = ${contexto.facturaDocumentoId}
           AND d.estado = 'confirmado' AND d.tipo_documental = 'FACTURA'
@@ -119,8 +122,31 @@ export class AlmacenRecuperacionRepository {
       const fuente = ocr[0]?.metadata?.metadata ?? {};
       const tipoOcr = String(fuente.tipoDocumental ?? ocr[0]?.tipo_propuesto ?? row.tipoDocumental).toUpperCase();
       const compatible = (tipoOcr === 'GUIA' ? 'GUIA_REMISION' : tipoOcr) === row.tipoDocumental;
-      const identidad = ocr.length === 1 && compatible ? (row.tipoDocumental === 'FACTURA'
+      let identidad = ocr.length === 1 && compatible ? (row.tipoDocumental === 'FACTURA'
         ? identidadFacturaPendiente(scope.empresa, ocr[0]) : identidadAlmacen(scope.empresa, row.tipoDocumental, fuente)) : null;
+      // This is a continuation of an explicitly targeted upload, not OCR-free duplicate detection.
+      if (!ocr.length && row.tipoDocumental === 'FACTURA' && row.versionAdjunta === true
+        && Number(row.documentoId) === contexto.facturaDocumentoId
+        && row.estadoDocumento === 'confirmado' && row.archivoEstado === 'subido'
+        && row.origenArchivo === 'upload_version_candidata' && row.esVersionActual === false
+        && Number(row.workspace_id) === scope.workspaceId && row.empresa_codigo === scope.empresa
+        && Number(row.cliente_destino_id) === scope.clienteDestinoId
+        && row.archivoMetadata?.origen === 'UPLOAD_VERSION_CANDIDATA'
+        && Number(row.archivoMetadata.documentoIdDestino) === contexto.facturaDocumentoId
+        && row.archivoMetadata.empresaCodigo === scope.empresa && !row.archivoMetadata.versionado) {
+        const propios = rows[0].destinos.filter((d: any) => Number(d.id) === contexto.facturaDocumentoId
+          && d.tipo_documental === 'FACTURA' && Number(d.vinculos) === 1);
+        if (propios.length === 1) {
+          const d = propios[0];
+          const clave = /^\d{11}$/.test(String(d.ruc_emisor ?? ''))
+            ? buildClaveDocumental(scope.empresa, 'FACTURA', { rucEmisor: d.ruc_emisor, serie: d.serie, numero: d.numero }) : null;
+          try {
+            for (const [key, value] of Object.entries(row.archivoMetadata)) exigirIdentidadVersionNm(d, { [key]: value });
+            if (clave && clave === d.clave_documental
+              && (row.archivoMetadata.claveDocumental == null || row.archivoMetadata.claveDocumental === clave)) identidad = clave;
+          } catch { /* contradictory persisted identity remains non-actionable */ }
+        }
+      }
       const matches = identidad && ['GUIA_REMISION','FACTURA'].includes(row.tipoDocumental)
         ? rows[0].destinos.filter((d: any) => (row.versionAdjunta || Number(d.id) !== Number(row.documentoId))
           && d.tipo_documental === row.tipoDocumental && d.clave_documental === identidad) : [];

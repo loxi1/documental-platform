@@ -231,9 +231,22 @@ export class CargaSeguraService {
         }));
     }catch(error){
       if(error instanceof NmAdmissionCancelled)return pending('CANCELADA',error.operacion);
-      const e=error as {code?:string;message?:string};
-      if(['23505','23514','55P03','40001','40P01'].includes(e.code??'') || e.message?.startsWith('NM_') || e.message==='P3_MUTEX_BUSY')
-        throw new ConflictException({code:e.message?.match(/NM_[A-Z_]+/)?.[0]??'NM_CONFLICTO_RECUPERABLE',message:'No se pudo admitir la recepción en el contexto solicitado'});
+      const e=error as {code?:string;message?:string;constraint_name?:string};
+      if(['23505','23514','55P03','40001','40P01'].includes(e.code??'') || e.message?.startsWith('NM_') || e.message==='P3_MUTEX_BUSY'){
+        const code=e.message?.match(/NM_[A-Z_]+/)?.[0]??'NM_CONFLICTO_RECUPERABLE';
+        Logger.warn(JSON.stringify({
+          event:'NM_ADMISSION_CONFLICT',
+          requestId:efectivo.requestId,
+          expedienteId:command.expedienteId,
+          grupoFacturaId:command.grupoFacturaId,
+          guiaDocumentoId:command.guiaDocumentoId,
+          tipoDocumental:command.tipoDocumental,
+          code,
+          sqlstate:/^[A-Z0-9]{5}$/.test(e.code??'')?e.code:null,
+          constraint:/^[a-zA-Z0-9_]{1,128}$/.test(e.constraint_name??'')?e.constraint_name:null,
+        }),'CargaSeguraService');
+        throw new ConflictException({code,message:'No se pudo admitir la recepción en el contexto solicitado'});
+      }
       throw error;
     }
     const original=admision.operacion;

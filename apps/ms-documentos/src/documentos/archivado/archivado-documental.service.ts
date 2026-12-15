@@ -450,7 +450,8 @@ export class ArchivadoDocumentalService {
       if(n.estado==='BLOQUEADO'){await bloquear(n.motivo);continue;}
       if(f.metadata?.archivadoNuevo===true && f.storage_key!==n.rutaRelativa){
         if(!this.materializacion)throw new Error('ARCHIVADO_MATERIALIZADOR_REQUERIDO');
-        await this.materializacion.ejecutar(tx,f,n,{anio:Number(periodo.anio),mes:Number(periodo.mes)},ordenPagoId);
+        await this.materializacion.ejecutar(tx,f,n,{anio:Number(periodo.anio),mes:Number(periodo.mes)},ordenPagoId,
+          actorId?{actorId,workspaceId}:undefined);
         if(actorId)await (['VERSION_ACEPTADA','VERSION_REPLAY'].includes(origen)
         ?new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId,Number(f.id))
         :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId));
