@@ -2188,3 +2188,74 @@ No crear rama, stage, commit o push en esta consolidación. Una futura publicaci
 `fix/nm-integrated-corrective-r1` creada por mandato MSE3.4 desde SOURCE main `91e57812a0e027b9ccd68a9fdf3637188cdd953b`. HEAD permanece en ese baseline; incremento local tracked/untracked sin stage, commit, push ni integración main. Directorio único `/home/loxi1/projects/apps/documental-platform`; sin worktrees/candidatos/LAB. Dos stashes institucionales preservados, sin aplicar/eliminar.
 
 C01–C06 desarrollados y validados en DEV,0037 autorizada/aplicada sólo DEV;0030–0036 y main preservados. Validaciones y código completo en expediente `nm-integrated-corrective-implementation-r1-20261214T153053Z`. Sin promoción Enterprise/GHCR/EC2 ni nuevas migraciones productivas. G4 funcional pendiente; código no activado en T2 por esta actuación. No iniciar recuperación NORMAL, PERFORMANCE o ASYNC_QUEUE.
+
+
+## Adenda local — consolidación MSE3.5 — 15/12/2026
+
+SOURCE permanece en rama `main`, HEAD `e8fd19d3f0bbbb755dad5b2e47e281e7fc74675e`. Esta actuación añade documentación local sin crear rama, stash, stage, commit o push. Se preservan inventarios21/36 y la historia institucional propia del repositorio.
+
+Cambios autorizados: RELEASE_MANIFEST, esta adenda de inventario y nuevo legado MSE3.5. Enterprise incorpora además cuatro recursos públicos canónicos que ya existen correctamente en SOURCE. No modificar SOURCE para fabricar un delta gráfico. La futura promoción Enterprise tendrá contenido funcional gráfico además de documentación y deberá integrarse con el siguiente release, no activarse como sync documental.
+
+El inventario final con SHA256, blobs y modos, preimágenes y diff-check queda en `/home/loxi1/bbti-evidence/mse34/final-post-publication-documentary-consolidation-r1-20261215T173312Z/final-postcheck-continuation-documentary-preparation-r1-20261215T222334Z/documentary`. La comparación acumulada debe incluir los recursos requeridos del baseline funcional, aunque estén fuera del delta correctivo incremental. No confundir el HEAD de documentación futuro con el constructor GHCRb8bc77df. Postcheck final ejecutado y adjudicado CLOSED_PASS_WITH_OBSERVATIONS; cierre institucional G4 pendiente de publicación y custodia documental.
+
+
+## Adenda de adjudicación final productiva — 15/12/2026
+
+- FINAL_CONFIGURATION_POSTCHECK=CLOSED_PASS_WITH_OBSERVATIONS.
+- COMPOSE_PRECEDENCE=CLOSED_PASS.
+- Configuración: 7/7 hashes coincidentes y estables.
+- Variables efectivas: 155 comparadas, cero divergencias.
+- Imágenes y contenedores: 4/4 identidades preservadas.
+- Política contable permanente NUEVOS: decisión PO vigente,
+  contextos BBTEC/1 y BBTI/2, cortes preservados y revocación
+  fail-closed. CSV independiente habilitado; flags DELETE DEV deshabilitados.
+- NAS productivo PLATAFORMA_DOCUMENTAL, SMB445 y VPN PASS;
+  autenticación protegida, montaje READ ONLY y modo 600.
+- Traefik restaurado con hash exacto; OCR y NATS activos.
+- Readiness Auth, Documentos y Gateway HTTP 200;
+  API y Web públicas HTTP 200.
+- F01 productivo y NAS físico 6/6 previamente acreditados,
+  sin repetir lecturas físicas.
+
+### Límites de acreditación
+
+No se realizó nueva consulta RDS ni operación SDK R2.
+No se acredita DELETE físico por configuración.
+No se ejercitaron nuevamente exclusiones individuales.
+La identidad R2 observada presenta coherencia cuenta/endpoint;
+su correspondencia histórica debe conservarse en la conciliación.
+El journal OCR sin registros en la ventana examinada no acredita
+ausencia histórica de errores.
+No reabrir controles cerrados ni extrapolar resultados a otros testigos.
+
+### Evidencia definitiva del postcheck
+
+- Observación: 2026-12-15T22:38:11.715783Z.
+- Archivo: `/home/loxi1/bbti-evidence/mse34/final-post-publication-documentary-consolidation-r1-20261215T173312Z/final-postcheck-continuation-documentary-preparation-r1-20261215T222334Z/observed-20261215T223806Z/OBSERVED_CONFIGURATION_CONTINUATION.json`.
+- SHA256: `5df232a6e4e945c50d12932e329b963f898cc68d77450102c66a2b87e91b873c`.
+- Custodia: SHA256SUMS verificado.
+- Resultado instrumental: PASS.
+- Adjudicación MSE3.5: CLOSED_PASS_WITH_OBSERVATIONS.
+
+### Continuidad institucional
+
+SOURCE funcional permanece e8fd19d3f0bbbb755dad5b2e47e281e7fc74675e.
+Enterprise constructor permanece b8bc77df15c621ca4c93eaa967ee9b0f6c99bc0f.
+Release productivo: integrated-49619614078-b8bc77df-r1.
+
+Los cuatro recursos gráficos pendientes están reconciliados localmente
+en Enterprise. Activación diferida por PO e inclusión obligatoria
+en el siguiente release integrado autorizado.
+
+SOURCE documental y Enterprise documental más recursos gráficos
+pendientes de publicación institucional. No confundir futuros commits
+documentales con el constructor productivo vigente.
+
+Colección R3 y Material_de_apoyo pendientes de consolidar esta
+adjudicación y regenerar el paquete Bibliotecario.
+
+No repetir SQL0037, recuperaciones828/835 ni reparación NI361.
+No nuevo workflow, despliegue o gate.
+
+ONE_INTEGRATED_RELEASE=PRESERVED.
+G4_INTEGRAL_CLOSURE=PENDING_DOCUMENTARY_CUSTODY.
