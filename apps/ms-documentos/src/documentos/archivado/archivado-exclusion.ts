@@ -1,3 +1,4 @@
+import { performanceEvent, physicalResource, performanceEnabled } from '../../common/performance/documental-performance';
 import { AsyncLocalStorage } from 'node:async_hooks';
 const held=new AsyncLocalStorage<ReadonlySet<string>>();
 export function poseeExclusionFisica(cuenta:string,bucket:string,key:string):boolean{return held.getStore()?.has(claveExclusionFisica(cuenta,bucket,key))===true;}
@@ -8,13 +9,26 @@ export function claveExclusionFisica(cuenta: string, bucket: string, key: string
 }
 export async function conExclusionFisica<T>(connection: {
   unsafe(query: string, values: any[]): PromiseLike<any[]>;
-},cuenta:string,bucket:string,key:string,work:()=>Promise<T>):Promise<T>{
+},cuenta:string,bucket:string,key:string,work:()=>Promise<T>,exigirLiberacion=false):Promise<T>{
   const identity=claveExclusionFisica(cuenta,bucket,key);
   if(held.getStore()?.has(identity))return work();
+  const resource=performanceEnabled()?physicalResource(cuenta,bucket,key):'disabled';
+  performanceEvent('exclusion.request',{resource,conceptualPoint:'T04'});
   const [row]=await connection.unsafe('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked',[identity]);
   if(row?.locked!==true)throw new Error('ARCHIVADO_OBJETO_OCUPADO');
+  performanceEvent('exclusion.acquired',{resource,conceptualPoint:'T05',quality:'PARTIALLY_OBSERVABLE'});
   try{return await held.run(new Set([...(held.getStore()??[]),identity]),work);}
-  finally{await connection.unsafe('SELECT pg_advisory_unlock(hashtextextended($1,0))',[identity]);}
+  finally{performanceEvent('exclusion.release.request',{resource});
+    let unlocked:any[];
+    try{
+      unlocked=await connection.unsafe('SELECT pg_advisory_unlock(hashtextextended($1,0))',[identity]);
+      if(exigirLiberacion&&unlocked?.[0]?.pg_advisory_unlock!==true)throw new Error('UNLOCK_NO_ACREDITADO');
+    }catch(error){
+      if(exigirLiberacion)throw new Error('ARCHIVADO_EXCLUSION_LIBERACION_INCIERTA',{cause:error});
+      throw error;
+    }
+    performanceEvent('exclusion.release.result',{resource,...(unlocked?.[0]?.pg_advisory_unlock===true?{conceptualPoint:'T10',outcome:'RELEASE_CONFIRMED'}:{outcome:'NOT_OBSERVABLE'}),quality:'PARTIALLY_OBSERVABLE'});
+  }
 }
 
 /** Shared immutable-key fence for every institutional writer, including direct uploads. */

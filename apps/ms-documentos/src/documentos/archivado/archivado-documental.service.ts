@@ -1,3 +1,4 @@
+import { seleccionarOriginalVersion, type VersionFocal } from './archivado-version-focal';
 import { exigirIdentidadVersionNm } from '../nm-identidad-version';
 import { idArchivadoDevAdmitido } from './archivado-seguridad';
 import { resolverFechaDocumentalR2 } from '../periodo-documental-r2.fecha';
@@ -308,8 +309,91 @@ export class ArchivadoDocumentalService {
     await this.materializacion.aplicarMaestroNm(tx,plan);
   }
 
+  /** Preparation only; the final caller transaction applies the plan and invokes the ordinary hook.
+   * No business transaction remains open during physical verification/copy. */
+  async conMaterializacionVersionFocal<T>(proof:VersionFocal,actor:{actorId:number;workspaceId:number},
+    revalidar:(tx:Executor)=>Promise<void>,work:(plan?:any)=>Promise<T>):Promise<T>{
+    const f={...proof.f,expediente_id:proof.original.expediente_id};
+    if(!this.habilitado()||!this.materializacion)throw new Error('ARCHIVADO_MATERIALIZADOR_REQUERIDO');
+    if(this.config.get<string>('NODE_ENV')!=='production'&&[546,552,553].includes(Number(f.id)))
+      throw new Error('ARCHIVADO_ARCHIVO_PROTEGIDO');
+    if(Number(f.custodias_confirmadas)>1)throw new Error('ARCHIVADO_VERSION_FOCAL_P3_AMBIGUO');
+    if(Number(f.custodias_confirmadas)===1)return work();
+    if(this.config.get<string>('NODE_ENV')==='development'
+      &&(!idArchivadoDevAdmitido(f.id,this.config.get<string>('R2_NAS_DEV_ACCEPTANCE_MIN_FILE_ID'))
+        ||!idArchivadoDevAdmitido(f.carga_operacion_id,this.config.get<string>('R2_NAS_DEV_ACCEPTANCE_MIN_CARGA_ID'),true)))
+      throw new Error('ARCHIVADO_ORIGEN_DEV_ANTERIOR');
+    const cutoff=this.config.get<string>('R2_NAS_ACTIVATION_FROM');
+    if(cutoff&&(!Number.isFinite(Date.parse(cutoff))||!Number.isFinite(new Date(f.creado_en).getTime())
+      ||new Date(f.creado_en).getTime()<Date.parse(cutoff)))throw new Error('ARCHIVADO_ORIGEN_ANTERIOR');
+    if(f.metadata?.archivadoReserva)return work();
+    if(f.nm_contrato===true)throw new Error('NM_RECUPERACION_COORDINADOR_REQUERIDO');
+    if(f.metadata?.archivadoNuevo!==true)return work();
+    const original=String(proof.original.ruta_original??'');
+    const parts=/^documentos\/(\d{4})\/(0[1-9]|1[0-2])\/([A-Z0-9_-]+)\//.exec(original);
+    if(!parts||parts[3]!==f.empresa_codigo)throw new Error('ARCHIVADO_VERSION_ORIGINAL_NO_UNIVOCA');
+    const n=resolverNombreArchivado({empresa:f.empresa_codigo,periodo:{anio:parts[1],mes:parts[2]},
+      tipo:f.tipo_documental,baseOriginal:original,version:Number(f.version),extension:extensionArchivadoDesdeMime(f.documento_mime)});
+    if(n.estado==='BLOQUEADO')throw new Error(n.motivo);
+    if(n.rutaRelativa===f.storage_key)return work();
+    if(f.storage_provider!=='r2')throw new Error('ARCHIVADO_VERSION_ORIGEN_NO_ACREDITADO');
+    return this.materializacion.conVersionAceptadaFocal(f,n,{anio:Number(parts[1]),mes:Number(parts[2])},actor,revalidar,work);
+  }
+  async aplicarMaterializacionVersionFocal(tx:Executor,plan:any):Promise<void>{
+    if(!this.materializacion)throw new Error('ARCHIVADO_MATERIALIZADOR_REQUERIDO');
+    await this.materializacion.aplicarVersionAceptadaFocal(tx,plan);
+  }
+
   async registrarDocumentoConfirmado(tx: Executor, documentoId: number, actorId: number | null,
-    origen: string, archivoId?:number,workspaceId?:number): Promise<void> {
+    origen: string, archivoId?:number,workspaceId?:number,
+    modalidadPlanificacion:'DOCUMENTO'|'ARCHIVO_EXACTO'=
+      ['VERSION_ACEPTADA','VERSION_REPLAY'].includes(origen)?'ARCHIVO_EXACTO':'DOCUMENTO',
+    modalidadDespacho:'ORDINARIO'|'ARCHIVO_EXACTO'='ORDINARIO',
+    reconciliarFocal?:(
+      documentoId:number,archivoId:number,version:number
+    )=>Promise<string[]>,preparacionFisicaExterna=false): Promise<void> {
+    if(modalidadDespacho==='ARCHIVO_EXACTO'&&
+      (modalidadPlanificacion!=='ARCHIVO_EXACTO'||
+       !Number.isSafeInteger(archivoId)||Number(archivoId)<=0||
+       !Number.isSafeInteger(actorId)||Number(actorId)<=0||
+       !Number.isSafeInteger(workspaceId)||Number(workspaceId)<=0))
+      throw new Error('ARCHIVADO_DESPACHO_FOCAL_INVALIDO');
+    if(modalidadDespacho==='ARCHIVO_EXACTO'){
+      if(!reconciliarFocal||!this.postcommit||!this.habilitado())
+        throw new Error('ARCHIVADO_RECONCILIACION_FOCAL_REQUERIDA');
+    }else if(reconciliarFocal){
+      throw new Error('ARCHIVADO_RECONCILIACION_FOCAL_INCOMPATIBLE');
+    }
+
+    let reconciliacionesFocales=0;
+
+    const reconciliarArchivo=async(f:any):Promise<string[]>=>{
+      if(modalidadDespacho!=='ARCHIVO_EXACTO'||!reconciliarFocal)
+        throw new Error('ARCHIVADO_RECONCILIACION_FOCAL_REQUERIDA');
+
+      if(Number(f.id)!==archivoId
+        ||Number(f.documento_id)!==documentoId
+        ||!Number.isSafeInteger(Number(f.version))
+        ||Number(f.version)<=0)
+        throw new Error('ARCHIVADO_RECONCILIACION_FOCAL_IDENTIDAD');
+
+      if(reconciliacionesFocales!==0)
+        throw new Error('ARCHIVADO_RECONCILIACION_FOCAL_DUPLICADA');
+
+      const ids=await reconciliarFocal(
+        documentoId,Number(f.id),Number(f.version)
+      );
+
+      if(!Array.isArray(ids)||!ids.length
+        ||ids.some(id=>typeof id!=='string'
+          ||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)))
+        throw new Error('ARCHIVADO_RECONCILIACION_FOCAL_OBLIGACIONES');
+
+      reconciliacionesFocales++;
+
+      return [...new Set(ids.map(id=>id.toLowerCase()))].sort();
+    };
+
     if (!this.habilitado()) return;
     const cuentaActual=this.config.get<string>('R2_ACCOUNT_ID')||this.config.get<string>('CLOUDFLARE_ACCOUNT_ID')||null;
     const files = await tx.unsafe(`SELECT f.*,d.nm_contrato,d.tipo_documental,d.numero,d.serie,d.ruc_emisor,d.fecha_emision::text AS fecha_emision_documental,d.metadata AS documento_metadata,
@@ -338,10 +422,16 @@ export class ArchivadoDocumentalService {
           AND (NOT $10::boolean OR (nm_contrato AND r2_cuenta=$12 AND tamano_bytes=$13 AND nm_clase=CASE
             WHEN $11::text IN ('OC','OS') THEN 'MAESTRO_OC_OS' ELSE 'MAESTRO_RECEPCION' END))`,
         [f.id,f.documento_id,f.version,f.empresa_codigo,f.cliente_destino_id,f.expediente_id??null,f.storage_bucket,f.storage_key,f.hash_sha256,f.nm_contrato===true,f.tipo_documental,cuentaActual,f.bytes??null]);
-      if(bound.length===1){if(actorId)await (['VERSION_ACEPTADA','VERSION_REPLAY'].includes(origen)
+      if(bound.length===1){const distribucionIds=modalidadDespacho==='ARCHIVO_EXACTO'
+          ?await reconciliarArchivo(f)
+          :actorId?await (modalidadPlanificacion==='ARCHIVO_EXACTO'
         ?new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId,Number(f.id))
-        :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId));
-      this.postcommit?.registrar(documentoId,Number(f.id),actorId?{actorId,workspaceId}:undefined);continue;}
+        :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId)):[];
+      this.postcommit?.registrar(documentoId,Number(f.id),actorId?{
+        actorId,workspaceId,
+        ...(modalidadDespacho==='ARCHIVO_EXACTO'
+          ?{modalidadDespacho,distribucionIds}:{})
+      }:undefined);continue;}
       // A native document must reach this hook with its confirmed master custody.
       // Never reinterpret a historical reservation/technical path as native custody.
       if(f.nm_contrato===true){
@@ -362,10 +452,16 @@ export class ArchivadoDocumentalService {
         if(!f.nm_contrato&&Number(f.version)===1&&f.origen_archivo==='TEMP_DOCUMENTAL')continue;
         await new ArchivadoRepository(adapter(tx)).confirmar(f.metadata.archivadoReserva.reservaId,
           Number(f.id),Number(f.documento_id),Number(f.version));
-        if(actorId)await (['VERSION_ACEPTADA','VERSION_REPLAY'].includes(origen)
+        const distribucionIds=modalidadDespacho==='ARCHIVO_EXACTO'
+          ?await reconciliarArchivo(f)
+          :actorId?await (modalidadPlanificacion==='ARCHIVO_EXACTO'
         ?new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId,Number(f.id))
-        :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId));
-      this.postcommit?.registrar(documentoId,Number(f.id),actorId?{actorId,workspaceId}:undefined);
+        :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId)):[];
+      this.postcommit?.registrar(documentoId,Number(f.id),actorId?{
+        actorId,workspaceId,
+        ...(modalidadDespacho==='ARCHIVO_EXACTO'
+          ?{modalidadDespacho,distribucionIds}:{})
+      }:undefined);
         continue;
       }
       const bloquear = async (motivo: string) => { await tx.unsafe(`UPDATE documentos.documentos_archivos
@@ -378,15 +474,7 @@ export class ArchivadoDocumentalService {
       let baseOriginal:string|undefined;
       let periodo={anio:parts[1],mes:parts[2]};
       if(Number(f.version)>1){
-        const originals=await tx.unsafe(`SELECT coalesce(a.ruta_relativa,v.storage_key) AS ruta_original,v.expediente_id
-          FROM documentos.documentos_archivos v LEFT JOIN documentos.archivados_documentales a
-            ON a.archivo_id=v.id AND a.documento_id=v.documento_id AND a.version=v.version
-              AND a.empresa_codigo=v.empresa_codigo AND a.cliente_destino_id=v.cliente_destino_id
-          WHERE v.documento_id=$1 AND v.id<>$2 AND v.version=1 AND v.empresa_codigo=$3
-            AND v.cliente_destino_id=$4 AND v.storage_provider='r2'
-            AND (v.expediente_id IS NULL OR EXISTS(SELECT 1 FROM documentos.expedientes e WHERE e.id=v.expediente_id
-              AND e.empresa_codigo=v.empresa_codigo AND e.cliente_destino_id=v.cliente_destino_id)) ORDER BY v.id`,
-          [f.documento_id,f.id,f.empresa_codigo,f.cliente_destino_id]);
+        const originals=await seleccionarOriginalVersion(adapter(tx),f,modalidadDespacho!=='ARCHIVO_EXACTO');
         const original=originals.length===1?String(originals[0].ruta_original??''):'';
         const originalParts=/^documentos\/(\d{4})\/(0[1-9]|1[0-2])\/([A-Z0-9_-]+)\/(.+)$/.exec(original);
         if(!originalParts||originalParts[3]!==f.empresa_codigo){await bloquear('ARCHIVADO_VERSION_ORIGINAL_NO_UNIVOCA');continue;}
@@ -450,12 +538,19 @@ export class ArchivadoDocumentalService {
       if(n.estado==='BLOQUEADO'){await bloquear(n.motivo);continue;}
       if(f.metadata?.archivadoNuevo===true && f.storage_key!==n.rutaRelativa){
         if(!this.materializacion)throw new Error('ARCHIVADO_MATERIALIZADOR_REQUERIDO');
+        if(preparacionFisicaExterna)throw new Error('ARCHIVADO_FOCAL_PREPARACION_REQUERIDA');
         await this.materializacion.ejecutar(tx,f,n,{anio:Number(periodo.anio),mes:Number(periodo.mes)},ordenPagoId,
           actorId?{actorId,workspaceId}:undefined);
-        if(actorId)await (['VERSION_ACEPTADA','VERSION_REPLAY'].includes(origen)
+        const distribucionIds=modalidadDespacho==='ARCHIVO_EXACTO'
+          ?await reconciliarArchivo(f)
+          :actorId?await (modalidadPlanificacion==='ARCHIVO_EXACTO'
         ?new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId,Number(f.id))
-        :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId));
-      this.postcommit?.registrar(documentoId,Number(f.id),actorId?{actorId,workspaceId}:undefined);
+        :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId)):[];
+      this.postcommit?.registrar(documentoId,Number(f.id),actorId?{
+        actorId,workspaceId,
+        ...(modalidadDespacho==='ARCHIVO_EXACTO'
+          ?{modalidadDespacho,distribucionIds}:{})
+      }:undefined);
         continue;
       }
       const tardio=f.metadata?.archivadoNuevo===true && f.storage_key!==n.rutaRelativa;
@@ -479,11 +574,21 @@ export class ArchivadoDocumentalService {
         throw error;
       }
       await repo.confirmar(reservaId,Number(f.id),Number(f.documento_id),Number(f.version));
-      if(actorId)await (['VERSION_ACEPTADA','VERSION_REPLAY'].includes(origen)
+      const distribucionIds=modalidadDespacho==='ARCHIVO_EXACTO'
+          ?await reconciliarArchivo(f)
+          :actorId?await (modalidadPlanificacion==='ARCHIVO_EXACTO'
         ?new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId,Number(f.id))
-        :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId));
-      this.postcommit?.registrar(documentoId,Number(f.id),actorId?{actorId,workspaceId}:undefined);
+        :new ArchivadoRepository(adapter(tx)).planificarDocumentoNm(documentoId,actorId,workspaceId)):[];
+      this.postcommit?.registrar(documentoId,Number(f.id),actorId?{
+        actorId,workspaceId,
+        ...(modalidadDespacho==='ARCHIVO_EXACTO'
+          ?{modalidadDespacho,distribucionIds}:{})
+      }:undefined);
     }
+
+    if(modalidadDespacho==='ARCHIVO_EXACTO'
+      &&reconciliacionesFocales!==1)
+      throw new Error('ARCHIVADO_RECONCILIACION_FOCAL_INCOMPLETA');
   }
 
   async prepararRegularizador(tx:Executor,row:any,ordenPagoId:number,tipo:string,metadata:any,

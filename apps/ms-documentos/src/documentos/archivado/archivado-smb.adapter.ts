@@ -1,3 +1,4 @@
+import { performanceSpan } from '../../common/performance/documental-performance';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
@@ -86,10 +87,11 @@ export class ArchivadoSmbAdapter implements ArchivadoNas {
   }
 
   async verificar(row: ContenidoArchivado): Promise<PruebaContenido> {
+    const observed=performanceSpan('io.nas.independent_verify',{quality:'COMPOSITE_INTERVAL'});
     const remote=this.ruta(row),dir=await mkdtemp(join(tmpdir(),'bbti-archive-read-'));
     try {const target=join(dir,'read.bin');await this.comando(`get ${remote} ${target}`);
       const p=await this.hash(target);
-      if (p.bytes!==Number(row.tamano_bytes)||p.sha256!==row.sha256) throw new Error('ARCHIVADO_NAS_INTEGRIDAD');return p;
+      if (p.bytes!==Number(row.tamano_bytes)||p.sha256!==row.sha256) throw new Error('ARCHIVADO_NAS_INTEGRIDAD');observed('OK',p.bytes);return p;
     } finally {await rm(dir,{recursive:true,force:true});}
   }
   async publicarSinReemplazo(row: ContenidoArchivado, source: AsyncIterable<Uint8Array>, renovar: () => Promise<void>, registrarStaging: (ruta: string) => Promise<void>): Promise<PruebaContenido> {
@@ -101,7 +103,8 @@ export class ArchivadoSmbAdapter implements ArchivadoNas {
       const check = new Transform({transform(chunk:Buffer,_encoding,callback){bytes+=chunk.length;
         if(bytes>expected)return callback(new Error('ARCHIVADO_R2_TAMANO_EXCEDIDO'));
         hash.update(chunk);callback(null,chunk);}});
-      await pipeline(source,check,createWriteStream(local,{flags:'wx',mode:0o600}));
+      const bodyObserved=performanceSpan('io.nas.source_body_hash',{quality:'COMPOSITE_INTERVAL'});
+      await pipeline(source,check,createWriteStream(local,{flags:'wx',mode:0o600}));bodyObserved('OK',bytes);
       if(bytes!==expected||hash.digest('hex')!==row.sha256)throw new Error('ARCHIVADO_R2_INTEGRIDAD');
       if((await stat(local)).size!==expected)throw new Error('ARCHIVADO_SPOOL_INTEGRIDAD');
       await renovar();

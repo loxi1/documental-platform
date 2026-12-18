@@ -1,3 +1,5 @@
+import { withAuthorizedCausalFixture } from '../common/performance/documental-performance';
+import { performanceEvent, performanceSpan } from '../common/performance/documental-performance';
 import { exigirAdmisionDocumentoFinanciero } from '../documental-v2/finanzas/admision-economica';
 import { observarConflictoNm } from '../documental-v2/nm-observabilidad';
 import { ejecutarConfirmacion } from './archivado/archivado-postcommit';
@@ -854,8 +856,10 @@ export class DocumentosService {
         throw new ForbiddenException('Workspace autenticado incompleto');
       recuperacionCompras = { ...contexto, scope };
     }
+    performanceEvent('version.authorized',{conceptualPoint:'T01',documentId:documentoId,fileId:archivoId,quality:'PARTIALLY_OBSERVABLE'});
+    const confirmation=performanceSpan('version.repository');
     try {
-      return await this.repo.agregarArchivoComoVersion({
+      const result = await withAuthorizedCausalFixture({documentId:documentoId,fileId:archivoId,actorId:usuarioId,workspaceId:versionWorkspaceId,recovery:!!(recuperacionAlmacen||recuperacionCompras),tokenAuthorized:authorization!==undefined},()=>this.repo.agregarArchivoComoVersion({
         documentoId,
         ...(recuperacionAlmacen ? { recuperacionAlmacen } : {}),
         ...(recuperacionCompras ? { recuperacionCompras } : {}),
@@ -865,8 +869,10 @@ export class DocumentosService {
         marcarComoActual: input.marcarComoActual !== false,
         usuarioId: usuarioId ?? null,
         workspaceId: versionWorkspaceId,
-      });
+      }));
+      confirmation();return result;
     } catch (error: any) {
+      confirmation('ERROR');
       if ((recuperacionCompras || recuperacionAlmacen) && (['VERSION_CANDIDATO_CAMBIO', '40001', '40P01'].includes(error?.code)
         || error instanceof NotFoundException)) {
         throw new ConflictException({ code: 'VERSION_CANDIDATO_CAMBIO', message: 'La factura cambió; actualiza los pendientes antes de agregar la versión.' });

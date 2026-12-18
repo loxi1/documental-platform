@@ -1,3 +1,5 @@
+import { performanceSpan, performanceEvent, withinPerformance, performanceEnabled } from '../../common/performance/documental-performance';
+import { sdkHeadDiagnostics } from '../../common/performance/sdk-head-diagnostics';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { TmpConnection } from '../tmp/tmp.repository';
 import { conExclusionFisica, poseeExclusionFisica, protegerReservaConfirmadaFisica } from '../archivado/archivado-exclusion';
@@ -44,6 +46,7 @@ export interface CargaSeguraStorage {
 
   statObject(
     input: CargaSeguraStorageObject,
+    diagnostic?: { purpose: 'SEMANTIC_DESTINATION'; callsite: 'materialization.execute' | 'materialization.master' },
   ): Promise<CargaSeguraStorageStatResult>;
 
   copyObject(
@@ -138,7 +141,9 @@ export class R2CargaSeguraStorage implements CargaSeguraStorage {
 
   async statObject(
     input: CargaSeguraStorageObject,
+    diagnostic?: { purpose: 'SEMANTIC_DESTINATION'; callsite: 'materialization.execute' | 'materialization.master' },
   ): Promise<CargaSeguraStorageStatResult> {
+    const observed=performanceSpan('io.r2.head',{purpose:diagnostic?.purpose??'OBJECT_METADATA',callsite:diagnostic?.callsite??'storage.statObject'});
     try {
       const result = await this.getClient().send(
         new HeadObjectCommand({
@@ -147,6 +152,7 @@ export class R2CargaSeguraStorage implements CargaSeguraStorage {
         }),
       );
 
+      observed('OK',undefined,performanceEnabled()?sdkHeadDiagnostics(result,false):undefined);
       return {
         provider: input.provider,
         bucket: input.bucket,
@@ -162,6 +168,7 @@ export class R2CargaSeguraStorage implements CargaSeguraStorage {
             : null,
       };
     } catch (error) {
+      observed('ABSENT_OR_ERROR',undefined,performanceEnabled()?sdkHeadDiagnostics(error,true):undefined);
       if (isObjectNotFound(error)) {
         return {
           provider: input.provider,
@@ -191,14 +198,16 @@ export class R2CargaSeguraStorage implements CargaSeguraStorage {
         input.sourceKey === input.destinationKey) {
       throw new TypeError('SAFE_TRANSFER_INVALID_OR_EXCEEDS_SINGLE_PUT_LIMIT');
     }
-    const directory = await mkdtemp(path.join(tmpdir(), 'documental-safe-put-'));
+    const prep=performanceSpan('io.spool.prepare');
+    const directory = await mkdtemp(path.join(tmpdir(), 'documental-safe-put-'));prep();
     const filename = path.join(directory, 'body');
     let source: Readable | undefined;
     let upload: Readable | undefined;
     try {
+      const headers=performanceSpan('io.r2.source_headers');
       const result = await this.getClient().send(new GetObjectCommand({
         Bucket: input.bucket, Key: input.sourceKey,
-      }));
+      }));headers();
       source = result.Body as Readable;
       if (!source || result.ContentLength !== tamanoBytes) throw new Error('TEMP_SIZE_MISMATCH');
       const digest = createHash('sha256');
@@ -208,9 +217,11 @@ export class R2CargaSeguraStorage implements CargaSeguraStorage {
         if (bytes > tamanoBytes) return callback(new Error('TEMP_SIZE_MISMATCH'));
         digest.update(chunk); callback(null, chunk);
       }});
-      await pipeline(source, validate, createWriteStream(filename, { flags: 'wx', mode: 0o600 }));
+      const bodySpan=performanceSpan('io.r2.source_body_hash',{quality:'COMPOSITE_INTERVAL'});
+      await pipeline(source, validate, createWriteStream(filename, { flags: 'wx', mode: 0o600 }));bodySpan('OK',bytes);
       if (bytes !== tamanoBytes || digest.digest('hex') !== hashSha256) throw new Error('TEMP_HASH_MISMATCH');
       upload = createReadStream(filename);
+      const put=performanceSpan('io.r2.semantic_put');
       try {
         await this.getClient().send(new PutObjectCommand({
           Bucket: input.bucket, Key: input.destinationKey, Body: upload,
@@ -221,7 +232,7 @@ export class R2CargaSeguraStorage implements CargaSeguraStorage {
       } catch (error) {
         if (!isPreconditionFailed(error)) throw error;
         // 412 is a collision until both durable identity and actual bytes match.
-      } finally { upload.destroy(); }
+      } finally { put('COMPLETED_OR_ERROR',(upload as {bytesRead?:number}).bytesRead);upload.destroy(); }
       await this.verifyOperationObject(input);
       return { provider: input.provider, bucket: input.bucket,
         sourceKey: input.sourceKey, destinationKey: input.destinationKey };
@@ -229,33 +240,38 @@ export class R2CargaSeguraStorage implements CargaSeguraStorage {
       throw this.storageError('No se pudo promover el objeto mediante PUT seguro', error);
     } finally {
       source?.destroy(); upload?.destroy();
-      await rm(directory, { recursive: true, force: true });
+      const cleanup=performanceSpan('io.spool.cleanup');
+      await rm(directory, { recursive: true, force: true });cleanup();
     }
   }
 
   async verifyExistingObject(input: CargaSeguraStorageCopyInput): Promise<void> {
-    await this.verifyOperationObject(input);
+    await withinPerformance('io.r2.independent_verify',()=>this.verifyOperationObject(input));
   }
 
   private async verifyOperationObject(input: CargaSeguraStorageCopyInput) {
+    const verify=performanceSpan('io.r2.verify_headers');
     const object = await this.getClient().send(new GetObjectCommand({
       Bucket: input.bucket, Key: input.destinationKey,
     }));
+    verify();
+    const bodySpan=performanceSpan('io.r2.verify_body_hash',{quality:'COMPOSITE_INTERVAL'});
     const body = object.Body as Readable;
+    let observedBytes=0;
     try {
       if (!body || object.ContentLength !== input.tamanoBytes ||
           object.Metadata?.['operation-id'] !== input.operationIdentity ||
           object.Metadata?.sha256 !== input.hashSha256) throw new Error('DESTINATION_IDENTITY_CONFLICT');
       const digest = createHash('sha256'); let bytes = 0;
       for await (const chunk of body) {
-        bytes += chunk.length;
+        bytes += chunk.length;observedBytes=bytes;
         if (bytes > input.tamanoBytes) throw new Error('DESTINATION_SIZE_MISMATCH');
         digest.update(chunk);
       }
       if (bytes !== input.tamanoBytes || digest.digest('hex') !== input.hashSha256) {
         throw new Error('DESTINATION_HASH_MISMATCH');
       }
-    } finally { body?.destroy(); }
+    } finally { bodySpan('COMPLETED_OR_ERROR',observedBytes);body?.destroy(); }
   }
 
   private async poner(
@@ -312,9 +328,9 @@ export class R2CargaSeguraStorage implements CargaSeguraStorage {
   }
 
   async copyObject(input:CargaSeguraStorageCopyInput):Promise<CargaSeguraStorageCopyResult>{
-    return this.conExclusion(input.bucket,[input.sourceKey,input.destinationKey],async()=>{
+    return withinPerformance('io.r2.logical_copy',()=>this.conExclusion(input.bucket,[input.sourceKey,input.destinationKey],async()=>{
       await this.protegerReservaConfirmada(input.bucket,input.destinationKey);return this.copiar(input);
-    });
+    }));
   }
   async putObject(input:CargaSeguraStoragePutInput):Promise<CargaSeguraStoragePutResult>{
     return this.conExclusion(input.bucket,[input.key],async()=>{
@@ -331,7 +347,8 @@ export class R2CargaSeguraStorage implements CargaSeguraStorage {
     const account=this.config.get<string>('R2_ACCOUNT_ID')||this.config.get<string>('CLOUDFLARE_ACCOUNT_ID');
     if(!account||!poseeExclusionFisica(account,bucket,key))throw new Error('ARCHIVADO_DELETE_SIN_EXCLUSION');
     const {sql}=await import('@documental/database');
-    await protegerReservaConfirmadaFisica(this.sesionFisica.getStore()??sql,account,bucket,key);
+    const fence=performanceSpan('physical.fence.query',{resource:this.sesionFisica.getStore()?'SHARED':'C_COMPOSITE',pool:'database.sql',quality:'COMPOSITE_INTERVAL'});
+    await protegerReservaConfirmadaFisica(this.sesionFisica.getStore()??sql,account,bucket,key);fence();
   }
   private async conExclusion<T>(bucket:string,keys:string[],work:()=>Promise<T>):Promise<T>{
     if(this.config.get<string>('R2_NAS_ARCHIVE_ENABLED')!=='true')return work();

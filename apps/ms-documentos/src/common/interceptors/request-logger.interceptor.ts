@@ -1,3 +1,4 @@
+import { traceHttp } from '../performance/documental-performance';
 import {
   CallHandler,
   ExecutionContext,
@@ -79,7 +80,7 @@ export class RequestLoggerInterceptor implements NestInterceptor {
     const req = http.getRequest<Request>();
     const res = http.getResponse<Response>();
 
-    return next.handle().pipe(
+    return traceHttp(req, res, () => next.handle().pipe(
       tap({
         next: () => {
           logger.info({
@@ -119,6 +120,6 @@ export class RequestLoggerInterceptor implements NestInterceptor {
           }
         },
       }),
-    );
+    ));
   }
 }

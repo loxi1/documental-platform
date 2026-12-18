@@ -1702,13 +1702,16 @@ export class DocumentosGatewayController {
     @Headers('authorization') authorization: string | undefined,
     @Headers(REQUEST_ID_HEADER) requestId: string | undefined,
     @Param('id') id: string,
+    @Query('operacionesVersion') operations?: string,
   ) {
     const contexto = await this.validateAuthorization(authorization);
     await this.assertDocumentoPermitido(id, contexto, requestId);
 
+    if (operations === 'true') this.assertAnyActionPermitida(contexto,['documentos.subir'],'recuperar candidata');
     return this.proxy({
       method: 'GET',
-      path: `/documentos/${id}/archivos`,
+      headers:operations === 'true' ? this.buildAuditForwardHeaders(authorization,requestId,contexto) : undefined,
+      path: `/documentos/${id}/archivos${operations === 'true' ? '?operacionesVersion=true' : ''}`,
       authorization,
       requestId,
     });
@@ -1748,12 +1751,12 @@ export class DocumentosGatewayController {
 
     const file = files?.file?.[0] ?? files?.archivo?.[0];
 
-    if (!file?.buffer) {
+    if (!file?.buffer && body?.recuperar !== true && body?.recuperar !== 'true') {
       throw new Error('Archivo requerido en el campo file o archivo');
     }
 
     const form = new FormData();
-    form.append('file', file.buffer, {
+    if (file?.buffer) form.append('file', file.buffer, {
       filename: file.originalname,
       contentType: file.mimetype,
       knownLength: file.size,

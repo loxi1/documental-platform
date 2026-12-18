@@ -280,3 +280,27 @@ describe('R2CargaSeguraStorage', () => {
   });
 
 });
+
+describe('statObject SDK instrumentation equivalence',()=>{
+ const perf=require('../../common/performance/documental-performance');
+ const config:any={get:(k:string)=>({R2_ENDPOINT:'https://example.r2.invalid',R2_ACCESS_KEY_ID:'access',R2_SECRET_ACCESS_KEY:'secret'} as any)[k]};
+ const input={provider:'r2' as const,bucket:'private-bucket',key:'private-key'};
+ afterEach(()=>jest.restoreAllMocks());
+ it.each([false,true])('preserves one HEAD and result with diagnostics=%s',async(enabled)=>{
+  sendMock.mockReset();const end=jest.fn();jest.spyOn(perf,'performanceSpan').mockReturnValue(end);jest.spyOn(perf,'performanceEnabled').mockReturnValue(enabled);
+  sendMock.mockResolvedValueOnce({ContentLength:3,Metadata:{sha256:'abc'},$metadata:{httpStatusCode:200,attempts:1,totalRetryDelay:0}});
+  expect(await new R2CargaSeguraStorage(config).statObject(input)).toEqual({...input,exists:true,tamanoBytes:3,hashSha256:'abc'});
+  expect(sendMock).toHaveBeenCalledTimes(1);expect(sendMock.mock.calls[0][0]).toMatchObject({type:'head',input:{Bucket:input.bucket,Key:input.key}});
+  expect(end.mock.calls[0][2]).toEqual(enabled?{sdkResult:'PRESENT',httpStatusCode:200,sdkAttempts:1,sdkTotalRetryDelayMs:0}:undefined);
+ });
+ it.each([{name:'NotFound',$metadata:{httpStatusCode:404}}, {name:'NoSuchKey'}])('preserves functional absence',async(error)=>{
+  sendMock.mockReset();sendMock.mockRejectedValueOnce(error);const end=jest.fn();jest.spyOn(perf,'performanceSpan').mockReturnValue(end);jest.spyOn(perf,'performanceEnabled').mockReturnValue(true);
+  expect((await new R2CargaSeguraStorage(config).statObject(input)).exists).toBe(false);expect(sendMock).toHaveBeenCalledTimes(1);
+  expect(end.mock.calls[0][2].sdkResult).toMatch(/^ABSENT_/);expect(JSON.stringify(end.mock.calls)).not.toContain('private-key');
+ });
+ it('preserves the established wrapped error and captures metadata before wrapping',async()=>{
+  sendMock.mockReset();sendMock.mockRejectedValueOnce(Object.assign(new Error('SECRET'),{name:'TimeoutError',$metadata:{attempts:2,totalRetryDelay:9}}));const end=jest.fn();jest.spyOn(perf,'performanceSpan').mockReturnValue(end);jest.spyOn(perf,'performanceEnabled').mockReturnValue(true);
+  await expect(new R2CargaSeguraStorage(config).statObject(input)).rejects.toMatchObject({code:'CARGA_SEGURA_STORAGE_FAILED'});
+  expect(sendMock).toHaveBeenCalledTimes(1);expect(end.mock.calls[0][2]).toMatchObject({sdkResult:'ERROR',errorName:'TimeoutError',sdkAttempts:2,sdkTotalRetryDelayMs:9});expect(JSON.stringify(end.mock.calls)).not.toContain('SECRET');
+ });
+});

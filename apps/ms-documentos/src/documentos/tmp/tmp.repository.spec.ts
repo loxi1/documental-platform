@@ -3,7 +3,7 @@ connection.unsafe = jest.fn();
 connection.json = jest.fn(v => v);
 connection.release = jest.fn();
 jest.mock('@documental/database', () => ({ sql: { reserve: jest.fn(async () => connection) } }));
-import { TmpRepository } from './tmp.repository';
+import { TmpRepository, assertTmpIntegration } from './tmp.repository';
 
 describe('P3 bounded mutex (isolated doubles)', () => {
   const repo = new TmpRepository();
@@ -194,3 +194,8 @@ describe('regresión JSONB con cliente compartido inicializado por Drizzle', () 
     expect(output).toContain('PREVIOUS_TYPE_ERROR_REPRODUCED; FIX_OBJECT_ROUNDTRIP_PASS; NO_DB_CONNECTION');
   });
 });
+
+ it('excludes VERSION_CANDIDATA from generic TMP promotion even with matching integration arguments',()=>{
+  expect(()=>assertTmpIntegration({canal_ingreso:'VERSION_CANDIDATA',metadata:{integration:{consumer:'VERSION_CANDIDATA',identity:'op'}}},
+    {consumer:'VERSION_CANDIDATA',identity:'op',persist:async()=>{}})).toThrow('TMP_CONSUMER_NOT_SUPPORTED');
+ });

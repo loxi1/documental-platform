@@ -161,7 +161,7 @@ describe('DocumentosUploadService - múltiples principales por relación', () =>
 
     it('sube una candidata para la misma empresa sin promover ni tocar otras entidades', async () => {
       const svc = service() as any;
-      const subirAR2Spy = jest.spyOn(svc, 'subirAR2').mockResolvedValue(undefined);
+      const run = jest.spyOn(svc.versionCandidates,'run').mockResolvedValue({archivoId:777,documentoId:92,esVersionActual:false});
       jest.spyOn(svc, 'resolveBucket').mockReturnValue('data-prod');
 
       sqlMock.mockImplementation(
@@ -192,33 +192,16 @@ describe('DocumentosUploadService - múltiples principales por relación', () =>
           size: 9,
         } as any,
         {
+          operationId:'2ad0188b-de68-4e38-b8b2-311b35484dd6',
           empresaCodigo: 'BBTI',
           areaOrigen: 'ALMACEN',
         },
         { workspaceId: 1, empresaCodigo: 'BBTI', clienteDestinoId: 2, actorId: 1 },
       );
 
-      expect(subirAR2Spy).toHaveBeenCalledTimes(1);
-      expect(subirAR2Spy.mock.calls[0][0]).toMatchObject({storageKey:expect.stringMatching(/^documentos\/2026\/07\/BBTI\//)});
-
-      const sqlEjecutado = sqlMock.mock.calls.map(sqlTexto).join('\n');
-
-      expect(sqlEjecutado).toContain('INSERT INTO documentos.documentos_archivos');
-      expect(sqlEjecutado).not.toContain('INSERT INTO documentos.documentos (');
-      expect(sqlEjecutado).not.toContain('INSERT INTO documentos.documentos(');
-      expect(sqlEjecutado).not.toContain('UPDATE documentos.documentos_archivos');
-      expect(sqlEjecutado).not.toContain('expediente_documentos');
-      expect(sqlEjecutado).not.toContain('documento_relaciones');
-      expect(sqlEjecutado.toLowerCase()).not.toContain('grupo_factura');
-
-      const insertCall = sqlMock.mock.calls.find((call: any[]) =>
-        sqlTexto(call).includes('INSERT INTO documentos.documentos_archivos'),
-      );
-
-      expect(insertCall).toBeDefined();
-      expect(insertCall?.[1]).toBe(92);
-      expect(sqlTexto(insertCall as any[])).toContain('es_version_actual');
-      expect(sqlTexto(insertCall as any[])).toContain('false');
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(run.mock.calls[0][6]).toMatchObject({prefix:expect.stringMatching(/^documentos\/2026\/07\/BBTI\//)});
+      expect(sqlMock.mock.calls.map(sqlTexto).join(' ')).not.toContain('INSERT INTO documentos.documentos');
 
       expect(result).toEqual(
         expect.objectContaining({
@@ -259,6 +242,7 @@ describe('DocumentosUploadService - múltiples principales por relación', () =>
             size: 20,
           } as any,
           {
+            operationId:'2ad0188b-de68-4e38-b8b2-311b35484dd6',
             empresaCodigo: 'BBTI',
             areaOrigen: 'ALMACEN',
           },

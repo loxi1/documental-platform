@@ -4809,3 +4809,122 @@ No nuevo workflow, despliegue o gate.
 
 ONE_INTEGRATED_RELEASE=PRESERVED.
 G4_INTEGRAL_CLOSURE=PENDING_DOCUMENTARY_CUSTODY.
+
+
+## PERFORMANCE P01 — incremento instrumental DEV — 16/12/2026
+
+ACTION=BBTI_PERFORMANCE_FOCAL_DEV_INSTRUMENTATION_AND_MEASUREMENT_R1. Rama feat/documental-performance-r1 desde main536784051b64b0dd2b36c5127d6111b8d86d88ad, contrastado con origin/main y remoto antes del switch. SOURCE único; stashes preservados. No commit, push, integración main ni promoción Enterprise/GHCR/EC2.
+
+Instrumentación mínima en MS Documentos: OFF por defecto, sólo development y documentos experimentales desde corte898, sink privado y acotado. Correlación HTTP/operación/attempt, transacción observada, reservaB, exclusión, materialización/fence, planificación, I/O y postcommit. No driver/preload/intercepción SQL, dependencias, migraciones, cambio de pool/semáforo, locks o contratos. Postgres.js Query hereda Promise: el observador acepta únicamente Promise de prototipo nativo directo y devuelve la misma Promise; regresión con cliente real sin ejecutar consultas. No forzar evaluación diferida.
+
+Pruebas focales ejecutadas:82/82 en9 suites; typecheck MS Documentos PASS; build PNPM/Nest canónico PASS. Control sintético de overhead OFF/ON realizado con sink simulado; no acredita overhead HTTP ni SLA. Los fallos iniciales del instrumento/tests y sus correcciones se conservan, no se presentan como suites PASS previas.
+
+DEV acreditado por configuración y lecturas institucionales: PostgreSQL18.6,172.29.0.2:5432/gestion_documental_g2_prodclone_20261028; rol aplicativo bbti_lab3005_app no puede leer ledger. Éste se verificó con platform_app existente, READ ONLY,25/25 checksums coincidentes incluido0037; sin GRANT. R2 cuenta45c5e83f071c47dc00ea3b924b98828e y endpoint HTTPS coherente, bucketdata-prod; NAS192.168.0.198/GESTION-DOCUMENTARIA/_DEV_DOCUMENTAL_PLATFORM. DELETE documental DEVfalse/false, CSVtrue independiente. Sin cambios.env. Adaptación T2 preserva script original SOURCE_NATIVE y verifica147JS compilados y12 archivos fuente; ON/OFF prevalece sólo para parámetros diagnósticos.
+
+Fixtures nuevos por endpoints institucionales: expediente879, OC898/archivo849/TEMP677; Factura899/archivo850/grupo327/TEMP678 y Factura900/archivo851/grupo328/TEMP679, PDFs sintéticos726bytes/1página. Su NAS V1 está VERIFICADO; disponibilidad no exige COMPLETADO/DELETE. TEMP680 falló al confirmar tercera Factura con55P03/requestId631190f2-d1cc-49dc-9906-581c5f748a93, ubicado en prepararFacturaOrdinariaNm/nm_abrir_grupo. Se preserva almacenada sin archivo/documento/promoción y sin reintento. No se atribuye causa ni se corrige funcionalidad ajena al instrumento.
+
+E02 queda detenido en esa preparación. E01/E03 continúan únicamente sobre nuevos fixtures acreditados; mediciones y conclusiones se consolidan en el expediente vigente. No declarar todavía baseline representativo, causa histórica828 ni optimización seleccionada. No repetir828/835/NI361/reservas22/24/187/194. No reparar históricos ni limpiar fixtures. R6 gráfico permanece publicado pero diferido en activación; siguiente release integrado obligatorio.
+
+Expediente único: /home/loxi1/bbti-evidence/performance-critical-path-effective-delta-review-r1/implementation-dev-r1-20261216/. REVIEW.md original y sus versiones se preservan. Las métricas compuestas se denominan transaction_finalization_observed_ms; A es límite conservador del callback, B lease explícito y C intervalo compuesto, no ocupación física inferida. Ningún T10/T11 completado ante retención incierta. P01-M4/M5 pendientes de trazas/adjudicación, no optimización implementada.
+
+ONE_INTEGRATED_RELEASE=PRESERVED; NEW_GATES=0; PRODUCTION_MUTATION=NO.
+
+
+### PERFORMANCE DEV — cierre instrumental con impedimento E02, 2026-12-16
+
+Rama `feat/documental-performance-r1`, HEAD base `536784051b64b0dd2b36c5127d6111b8d86d88ad`. Instrumentación DEV defaultOFF,82/82 pruebas focales, typecheck/build DocumentosPASS, análisisintervalos6/6. RuntimeON acreditado. E01document901/archivo856V2PASS (HTTP2537.028msservidor), E03replay900/853PASS (1109.482ms). E02document902/candidata857HTTP500: `ARCHIVADO_CONFIRMACION_NO_ACREDITADA`; V1únicaactual y reserva no confirmada preservadas, sinreintento. TEMP68055P03 previo permanecealmacenado. No declararbaseline/overhead ni causaCOMMIT828. CosteE01materialización1572.792ms/finalizaciónobservada834.620ms; E03planificación1023.604ms. Sin optimización, migración, producción, commit/push. Recibo y hashes: `/home/loxi1/bbti-evidence/performance-critical-path-effective-delta-review-r1/implementation-dev-r1-20261216/RETURN_RECEIPT.md` y `SHA256SUMS`. Instrumentos y fixtures durables; M4satisfactorioE02BLOCKED, revisiónM5pendiente.
+
+
+### PERFORMANCE R4 — C3.2 atribución efectiva y C2.2 condicionada, 2026-12-16
+
+Instrumentación P5 cinco fronteras/cardinalidades, errores y T12HTTP separada; SQL37literales idénticos. 23/23pruebasfocales, typecheck/buildDocumentos/diffcheckPASS. ActivaciónT2R4ON acreditada. NuevaFactura903/grupo331,V1858/V2859: E01HTTP25507.605msservidor/E03replay906.062ms; NASambasversionesVERIFICADO726bytes. P5funcional1267.686/879.798ms; create1254.182/860.559ms, sources5.003/9.779ms,3fuentes1seleccionada2descartadas. Inserciones/noopNOT_OBSERVABLE. Eventos152/91,dropped0. E01finalizaciónobservada18715.536ms,noCOMMITexclusivo; noatribuirahistórico828. Postcommitseparado2067.146/663.817msdespuésdeHTTP. C1reutilizado5/5, C2.2equivalenciaestática conbrecha depropiedadpermanenteproyectada; sincorrectivo/optimización. Testigos902/857/855/reservaheld/TEMP680/MVCCpreservados. Recibo/checkpoint/hashesR4 en expedientePERFORMANCE único implementation-dev-r1-20261216. Sinmigración, commit/push/producción. FIRST_OPTIMIZATION=NOT_SELECTED.
+
+
+### T5-M1 — causal PERFORMANCE preparada, 2026-12-16
+
+Rama feat/documental-performance-r1, HEADbase536784051b64b0dd2b36c5127d6111b8d86d88ad. Cuatro archivosruntime existentes ampliados instrumentalmente y un speccausal nuevo; grantsprivadas vinculadas aAuth/request/actor/workspace/fixture/proof/condición, defaultOFF. Aobserva dentrocallback antesSQLfuncional; cadaBtrasBEGIN, SETLOCALjitoff sóloexperimental, SELECTJIT/PID/UTC/XID-if-assigned sinforzarXID. Recuperación/replaynoautorizado/postcommit/producción excluidos. SQLfuncional/0037/CF05/custodia preservados. 46/46focales y6/6contratoB PASS; typechecksin emisiónPASS. Cuatro fallos enfixturesGuía/NI deejecuciónampliada preservados sinreparaciónajenadelta. Observadoruna conexiónREAD_ONLYpreflightDEV/rol/instanciaPASS,0backendsenlamuestra, A/Befectivos pendientes. T2R4PID3885126 y147JSsin cambios; nobuild/reinicio/activaciónni operacionesdocumentales/físicas. Recibo T5_M1_RETURN_RECEIPT.md, comandos/inventario/T5_M1_SHA256SUMS en expedientePERFORMANCEúnico. RESULT=MINIMUM_CAUSAL_INSTRUMENTATION_PREPARED; ALT01/02HOLD, FIRST_OPTIMIZATION=NOT_SELECTED; sincommit/push/producción.
+
+### PERFORMANCE T5 SDK — adenda 2026-12-17, HOLD focal de preparación
+
+Continuidad READ_ONLY aceptada por MSE3.5. OP276: las tres claves definitivas están presentes en R2 en la comprobación posterior; no inferir causa de la observación PO anterior. Quince claves definitivas HEAD PRESENT, ocho archivos pagos/OP con lectura NAS independiente y SHA256/tamaño coincidentes. DELETE documental DEV deshabilitado; maestros excluidos por clase; CSV independiente preservado. `696__C-P1.pdf` es origen técnico residual identificado, no huérfano acreditado; sin limpieza. Legado original MSE3.4-A y evidencia de continuidad preservados en expediente PERFORMANCE.
+
+Instrumentación mínima de `statObject()` incorpora propósito/callsite, clasificación diagnóstica y metadatos SDK sanitizados antes del wrapper, sin cambiar la clasificación funcional ni número/orden de solicitudes. 75 pruebas focales PASS; typecheck, SQL funcional literal y diff-check PASS. Un único build SDK, 13 fuentes runtime más artefactos JS en `BUILD_IDENTITY_T5_SDK.json`; configuración SDK offline: maxAttempts3, standard, keepAlive true/maxSockets50, sin nuevos timeouts. DNS/TCP/TLS/socket no observables; ningún cambio de política.
+
+Segundo par autorizado F03 JIT_OFF_LOCAL→F04 CONTROL, pero NO ejecutado. Preparación F03 creó expediente882, OC921/archivo881 y Factura922/V1archivo882/grupo338. Upload candidata devuelve500/55P03 request `f2ee678d-f7a0-42ea-98ed-0aebf3d59fb0`, INSERT `documentos-upload.service.ts:353`; sin candidata persistida ni confirmación V2. PUT precede INSERT: efecto físico posible no conciliado por identidad exacta, sin reintento ni limpieza. F04 no preparado. Testigos protegidos intactos. T2 queda causal OFF; grants F03/F04 no emitidos; JIT experimental no permanente. F01/F02 antecedente intacto, no reconfirmar862/865. ALT01/ALT02 HOLD, FIRST_OPTIMIZATION=NOT_SELECTED/NOT_READY. Recibo `T5_SDK_RETURN_RECEIPT.txt`, checkpoint y `T5_SDK_FINAL_SHA256SUMS` en expediente único. Sin migraciones, commit/push ni producción.
+
+### VERSION_CANDIDATA — recuperación durable, implementación SOURCE 2026-12-17
+
+Consumidor especializado sobre `carga_operaciones` tipo `tmp`, sin tablas/columnas/migraciones nuevas. Reserva durable de contexto/identidad/clave, fence PRE_PUT→PUT_STARTED, PUT condicional y prueba institucional SHA256/tamaño/operation-id, registro de candidata al mismo documento y asociación/completado atómicos. `DELIVERED`/`completada` representa entrega relacional real del mismo objeto (destino=origen, campos0017 satisfechos), no COPY/MOVE ficticio ni confirmación de versión. `agregarArchivoComoVersion()` permanece intacto; no propiedadNAS anticipada ni cambios SQL0037/guardas/pool/aislamiento/retries/timeouts.
+
+Identidad estable cliente→Gateway→controller→consumidor, sin fallback no recuperable. GET archivos opt-in proyecta operaciones aparte; GET ordinario conserva contrato. Recuperación sin nuevoPUT con objeto auténtico; 404 incierto conserva fence; replay de resultado/archivo ya confirmado sin reconfirmar. TEMP/Carga Segura ordinarios excluyen el nuevo consumidor; no promoción/expiración/limpieza automática del origen. Error55P03 revierte T3 pero conserva intención/objeto. COMMIT incierto conserva sesión fail-closed y permite únicamente leer un resultado positivamente persistido.
+
+Validación offline:190 pruebas backend,5 Gateway y5 cliente; typechecks MS Documentos/Gateway/Web y diff-check PASS. R01–R14 cubiertos mediante dobles/pruebas de integración de adaptador, NO equivalencia PostgreSQL/R2/NAS experimental. Camino feliz observado en dobles:3 BEGIN/COMMIT explícitos,1 conexión reservada,1SDKPUT+1GET verificador,0COPY/DELETE; autocommits de control separados. Corrección de resiliencia, no optimización de rendimiento.
+
+Sin nuevas operaciones documentales, SQL real, build, reinicio, commit/push o producción. Artefacto backend SDK anterior preservado; F03 sigueHOLD yF04NOT_STARTED, sin adopción/reserva retroactiva. Observación operativa: T4 estaba en Next dev durante edición y no se puede excluir HMR; PO lo detuvo al detectarse. No se declara preservación íntegra del runtime Web previo. No se envió ninguna petición documental desde esta intervención. Activación integrada pendiente de adjudicación y coordinación; no reiniciar con wrappers cuyos hashes SOURCE sean anteriores.
+
+Custodia en expediente PERFORMANCE existente: `VERSION_CANDIDATE_IMPLEMENTATION_RETURN_RECEIPT.txt`, matrizR01–R14, diff focal, inventario/hashes y checkpoint. Mantener separado el contrato futuro de recuperación del testigoF03 sin identidad prePUT. El ejecutor T5 anterior no envía operationId en upload; requiere adaptación focal posterior antes de nuevos fixtures, sin reutilizar los históricos.
+
+### PERFORMANCE G2 — cierre técnico efectivo y reservas institucionales 2026-12-18
+
+MSE3.5 adjudica cerrado el alcance técnico/efectivo G2 del incremento PERFORMANCE sobre `feat/documental-performance-r1` @ `536784051b64b0dd2b36c5127d6111b8d86d88ad`. La implementación acumulada permanece en el worktree SOURCE; D24 fue validación efectiva final y registró `SOURCE_MODIFICATIONS=NONE`, índice/stashes preservados.
+
+E2-F acreditó offline la integración focal transaccional y OBS corrigió/verificó las observaciones previas sin activar producción. D24 acreditó únicamente los dos escenarios finales autorizados: `PASS_CONCURRENCY_PROTECTED_BEFORE_CAS` y `PASS_EFFECTIVE_REAL_COMMIT_POSTCOMMIT_INTERCEPTED`. En concurrencia, el segundo competidor fue detenido en la guarda DOCUMENTO antes del CAS; no se declara doble CAS. El segundo escenario ejecutó COMMIT PostgreSQL real, comprobó visibilidad independiente antes de release y alcanzó coordinador/ejecutor reales, interceptando el límite físico en la primera lectura NAS.
+
+Fronteras preservadas: `FILE_887=HOLD_PROTECTED`; `CASE_E=HOLD_FAIL_CLOSED`; la validación no acredita materialización física integral ni aceptación física R2→NAS, no ejecutó R2/NAS físicos ni DELETE R2 y no activó entrada pública. Los HOLD históricos no se convierten en PASS. No hubo migraciones nuevas, commit/push SOURCE, cambios Enterprise, publicación GHCR, despliegue EC2 ni producción. Este cierre técnico G2 no constituye por sí mismo autorización de promoción o release. Cualquier promoción futura mantiene `ONE_INTEGRATED_RELEASE` y requiere autorización institucional/PO correspondiente. `NEW_GATES=0`.
+
+Custodia principal: expediente `performance-critical-path-effective-delta-review-r1/implementation-dev-r1-20261216/archive-focal-recovery-r1-20261217T225050Z`, incluidos `codex-e2-f-integration-20261218T152046Z`, `codex-obs-corrections-20261218T154958Z` y `codex-final-effective-20261218T192946Z`.
+
+
+## PRE_RELEASE_CONTRACT_R1 — PERFORMANCE — 18/12/2026
+
+ACTION=BBTI_CODEX_PERFORMANCE_SOURCE_INTEGRATION_R1. Contrato previo a release autorizado por PO; integra el incremento acumulado sin reabrir G2. Esta adenda prevalece exclusivamente sobre estados previos incompatibles de este incremento; conserva todos los antecedentes y no acredita publicación ni producción nuevas.
+
+### Procedencia y composición congeladas
+
+SOURCE único `/home/loxi1/projects/apps/documental-platform`, rama de trabajo `feat/documental-performance-r1`, base `536784051b64b0dd2b36c5127d6111b8d86d88ad`. Entrada acreditada: 56 rutas (32 modificadas rastreadas, 24 nuevas): 23 runtime, 31 pruebas/soporte y dos documentos de gobernanza. Los 54 archivos de código/pruebas coinciden en SHA-256 con el snapshot D24; las dos adendas de gobernanza posteriores fueron revisadas independientemente. No existe delta de implementación inexplicado.
+
+G2_TECHNICAL_EFFECTIVE_SCOPE=CLOSED_PASS; GOVERNANCE_SECOND_OPINION=PASS; G2_REOPEN=NO. D24 acreditó exclusión antes del segundo CAS y la secuencia COMMIT real → visibilidad independiente → liberación → coordinador real interceptado antes de la primera lectura NAS. No acredita dos CAS simultáneos, lectura física NAS ni causa histórica de latencia828. La evidencia reutilizada permanece en el expediente PERFORMANCE `implementation-dev-r1-20261216/archive-focal-recovery-r1-20261217T225050Z/codex-final-effective-20261218T192946Z/`.
+
+El análisis documental R3 requiere además actualizar tres rutas ya versionadas: `docs/29-operations-manual/README.md`, `docs/ai/successor-II/README.md` y `docs/16-api/versionado.md`. Evita que operación, relevo y API omitan el contrato durable `operationId` antes de integrar. Inventario final previsto: 59 rutas = 56 originales + tres adiciones documentales justificadas. Preimágenes, modos, clasificación, inclusión y SHA-256 finales se custodian externamente; los dos hashes de gobernanza se recalculan tras esta adenda. No se incorporan evidencias privadas, builds ni manuales externos a Git. Dos stashes protegidos permanecen sin aplicar ni eliminar.
+
+### Runtime y publicación integrada futura
+
+Cambian funcionalmente api-gateway, ms-documentos y web-admin; ms-auth no tiene delta funcional en este incremento. Instrumentación, repositorio durable de candidatas y recuperación focal interna forman parte del acumulado; su inclusión no acredita activación pública ni una optimización de rendimiento medida.
+
+ONE_INTEGRATED_RELEASE=SOURCE → Enterprise → GHCR → EC2. La futura publicación utilizará el workflow Enterprise existente `.github/workflows/build-images.yml`, main, `components=all`, cuatro imágenes (Gateway/Auth/Documentos/Web), manifests ejecutables `linux/amd64` y referencias inmutables. `documentos-web` omitiría Gateway y no satisface este incremento. El YAML observado no fija `platforms`; acreditar arquitectura efectiva y relación índice OCI → manifest ejecutable → imagen. `latest` nunca es identidad de despliegue.
+
+Enterprise observado READ_ONLY: main `5a548393c1be550d2b4e697ce7fd8605c2ad0f65`, limpio; es baseline observado, no commit promovido futuro. Preservar su historia independiente, workflow, configuración y documentación institucional. No copiar ciegamente SOURCE ni sus manifests. Antes de promover: comparar baseline funcional acumulado y delta incremental; justificar diferencias y exclusiones; comprobar preimágenes, blobs/hashes y modos. Preservar las adaptaciones productivas NATS de Gateway, Auth y Documentos; no arrastrar el soporte DEV de namespace desde SOURCE. La prueba histórica AlmacenBandeja.double-filter.test.cjs es una diferencia de baseline identificada, no un archivo perdido del incremento PERFORMANCE.
+
+GRAPHIC_ROOT_CAUSE=CLOSED_PASS; GRAPHIC_RECONCILIATION_GIT=CLOSED_PASS; GRAPHIC_ACTIVATION=DEFERRED_BY_PO; NEXT_INTEGRATED_RELEASE_INCLUSION=MANDATORY. Los cuatro recursos canónicos de public/ y src/app/favicon.ico ya coinciden SOURCE/Enterprise en blob/modo; no requieren otro parche. Son recursos distintos aunque los dos favicon actualmente coincidan. Git no acredita los recursos servidos; la futura imagen integrada debe incluirlos y su activación efectiva se verifica después del despliegue.
+
+### Base de datos, configuración y recuperación
+
+NEW_MIGRATIONS=0; SQL_FOR_THIS_INCREMENT=NOT_REQUIRED. Integrar en main significa Git, no migrar la base. No editar migraciones/checksums históricos ni ejecutar pendientes automáticamente por cambiar de release.
+
+Antes del despliegue autorizado, congelar y comparar la composición efectiva y el orden completo de overrides; preservar NAS/R2, políticas productivas DELETE independientes NUEVOS/CSV, cortes y exclusiones, APISPERU, NATS, secretos/credenciales y separación OCR host/systemd. Un nombre histórico de override no acredita su efecto. No importar valores DEV, grants privados, tokens ni variables diagnósticas como configuración productiva. No reactivar ni deshabilitar políticas por leer antecedentes. Conservar imágenes/configuración anteriores y un procedimiento de recuperación compatible con escrituras posteriores y con Auth; no rollback ciego de imágenes, restore, reasignación de reservas ni limpieza automática.
+
+### Límites de activación y smoke futuro
+
+La instrumentación requiere development y activación explícita; no autoriza instrumentación productiva, cambios globales de JIT/aislamiento/pool ni nuevas colas. Preservar CF05, ALS, semántica diferida Postgres.js, SQL0037, CAS, P3/P4/P5, verificación independiente y recuperación durable. El recuperador focal permanece interno, sin entrada HTTP/NATS pública nueva ni activación implícita.
+
+FILE_887=HOLD_PROTECTED; CASE_E=HOLD_FAIL_CLOSED. La aceptación física R2/NAS no está implícita. No adoptar candidatas históricas sin identidad prePUT ni adaptar ejecutores antiguos generando otra identidad sobre testigos existentes.
+
+Smoke mínimo futuro, previa autorización de la fase productiva:
+
+- A: consulta autorizada de historial y `operacionesVersion=true` desde Web/Gateway, contexto y permisos correctos, sin escritura y sin887. Una lista vacía no acredita recuperación.
+- B: sólo con autorización separada de escritura productiva, testigo nuevo con operationId estable, respuesta ligada a la misma operación/archivo y recuperación compatible sin nuevo upload ni duplicado. No inducir fallos físicos ni incertidumbre en producción.
+- C: sólo con autorización separada, confirmación única del testigo permitido y consulta de versión actual/historial/visor; comprobar obligaciones durables aplicables sin convertirlo en campaña física ni autorizar DELETE para obtener aceptación.
+
+Health no sustituye smoke funcional ni aceptación PO. No repetir G2, concurrencia D24, simulación de COMMIT incierto, archivo887, Case E, campañas PERFORMANCE históricas o fallos físicos. No ejecutar DELETE sólo para aceptar. Si no se autoriza B/C, su resultado permanece pendiente, no PASS por salud. No prometer una mejora de latencia sin medición comparable.
+
+### Identidades pendientes y cierre institucional
+
+SOURCE_INTEGRATION_COMMIT=PENDING_AT_PRECOMMIT; SOURCE_PUBLICATION=PENDING. El SHA efectivo de este commit se registra en el recibo externo; no se fuerza una autorreferencia imposible. Pendientes hasta evidencia de su fase: Enterprise promovido/constructor y publicación; GHCR run/attempt/job; cuatro índices OCI y cuatro manifests ejecutables amd64; EC2 checkout; Config.Image; Image ID; StartedAt; salud; smoke y aceptación productiva PO. La referencia local origin/main sólo acredita tracking observado, no una nueva consulta remota.
+
+Después de cada fase se añaden únicamente sus hechos nuevos, no se reconstruyen decisiones ya congeladas aquí. Secuencia posterior: publicación SOURCE efectiva → promoción/publicación Enterprise → GHCR4/4 → despliegue EC2 autorizado → witness técnico → smoke autorizado → aceptación PO → adendas documentales finales SOURCE → adendas propias Enterprise → sincronización documental EC2 fast-forward cuando proceda y esté autorizada → actualización incremental R3 → Material_de_apoyo/paquete íntegro → validación MSE Actual → transferencia Bibliotecario → recibo efectivo e indexación.
+
+Una sincronización exclusivamente documental no reconstruye ni descarga imágenes, no recrea servicios, no ejecuta SQL y preserva identidad runtime/configuración. Esta regla no autoriza ahora acceso ni sincronización EC2.
+
+R3 sigue siendo la única colección institucional, sin R4. Su actualización externa es posterior y no forma parte de este commit: revisar los diez manuales, modificar sólo los afectados, identificar los preservados (08 salvo nueva custodia material), conservar historial y apoyo, preparar inventario, delta por manual, SHA256SUMS10/10, manifest de integridad, evidencias de publicación/sincronización y legado autónomo para MSE3.0/MSE Actual/sucesores. Crear ZIP, copiar o instalar manuales no acredita recepción/indexación Bibliotecario ni cierre institucional. R3_FINAL_UPDATE=PENDING_POST_RELEASE; LIBRARIAN_RECEIPT=PENDING_POST_RELEASE.
+
+Esta actuación autoriza únicamente integración local SOURCE: sin push, Enterprise, GHCR, EC2, producción, SQL, storage físico, DELETE, smoke ni nuevos gates.

@@ -1,3 +1,6 @@
+import { VersionCandidateRepository, candidateOperationId } from './version-candidate.repository';
+import { R2CargaSeguraStorage } from './carga-segura/carga-segura.storage';
+import { performanceSpan, observeNative } from '../common/performance/documental-performance';
 import { extensionArchivadoDesdeMime } from './archivado/archivado-nomenclatura';
 import { exigirAdmisionEconomica, exigirAdmisionDocumentoFinanciero } from '../documental-v2/finanzas/admision-economica';
 import { conExclusionFisica, protegerReservaConfirmadaFisica } from './archivado/archivado-exclusion';
@@ -101,6 +104,8 @@ function normalizeUpper(value: string | undefined | null, fallback: string) {
 
 @Injectable()
 export class DocumentosUploadService {
+  private readonly versionCandidates = new VersionCandidateRepository();
+  private candidateStorage?: R2CargaSeguraStorage;
   constructor(
     private readonly config: ConfigService,
     private readonly documentoEventos: DocumentoEventosService,
@@ -250,17 +255,13 @@ export class DocumentosUploadService {
    */
   async subirVersionDocumentoExistente(
     documentoIdRaw: string | number,
-    file: UploadedFileLike,
+    file: UploadedFileLike | undefined,
     input: Record<string, unknown>,
     actor: VersionDocumentalActor,
   ) {
     const documentoId = Number(documentoIdRaw);
     if (!Number.isInteger(documentoId) || documentoId <= 0) {
       throw new BadRequestException('DOCUMENTO_ID_INVALIDO');
-    }
-
-    if (!file?.buffer?.length) {
-      throw new BadRequestException('ARCHIVO_REQUERIDO');
     }
 
     // Revalidate at the service boundary; body never supplies tenant authority.
@@ -277,6 +278,14 @@ export class DocumentosUploadService {
         throw new ForbiddenException('VERSION_CONTEXTO_INCOMPATIBLE');
       }
     }
+
+    const operationId = candidateOperationId(input.operationId);
+    const operationStorage = this.candidateStorage ??= new R2CargaSeguraStorage(this.config);
+    const account = this.config.get<string>('R2_ACCOUNT_ID') || this.config.get<string>('CLOUDFLARE_ACCOUNT_ID') || '';
+    if (input.recuperar === true || input.recuperar === 'true') {
+      return this.versionCandidates.run(documentoId,identity,operationId,operationStorage,account,this.resolveBucket());
+    }
+    if (!file?.buffer?.length) throw new BadRequestException('ARCHIVO_REQUERIDO');
 
     const documentoRows = await sql<
       Array<{
@@ -331,77 +340,19 @@ export class DocumentosUploadService {
     const now = periodo?.fecha ?? new Date();
     const year = String(now.getUTCFullYear());
     const month = String(now.getUTCMonth() + 1).padStart(2, '0');
-    const storageKey =
-      (guiaMaestraNm ? `documentos/RECEPCIONES/${empresaDocumento}/` : `documentos/${year}/${month}/${empresaDocumento}/`) +
-      `${randomUUID()}__${originalName}`;
+    const storagePrefix = guiaMaestraNm ? `documentos/RECEPCIONES/${empresaDocumento}/` : `documentos/${year}/${month}/${empresaDocumento}/`;
 
-    await this.subirAR2({
-      bucket,
-      storageKey,
-      body: file.buffer,
-      contentType,
+    return this.versionCandidates.run(documentoId,identity,operationId,operationStorage,account,bucket,{
+      name:originalName,mime:contentType,bytes:file.buffer.length,hash:sha256,prefix:storagePrefix,
+      body:file.buffer,archiveEnabled:this.config.get<string>('R2_NAS_ARCHIVE_ENABLED')==='true',area:String(input.areaOrigen??'ALMACEN'),observation:String(input.observacion??'')||null,
     });
+  }
 
-    const metadata = {
-      origen: 'UPLOAD_VERSION_CANDIDATA',
-      ...(this.config.get<string>('R2_NAS_ARCHIVE_ENABLED')==='true'?{archivadoNuevo:true,contentType,tamanoBytes:file.buffer.length}:{}),
-      documentoIdDestino: documentoId,
-      empresaCodigo: empresaDocumento,
-    };
-
-    const archivoRows = await sql<Array<{ id: number }>>`
-      INSERT INTO documentos.documentos_archivos (
-        documento_id,
-        nombre_archivo,
-        ruta_archivo,
-        hash_sha256,
-        tipo_version,
-        area_origen,
-        estado,
-        origen_archivo,
-        observacion,
-        metadata,
-        storage_provider,
-        storage_bucket,
-        storage_key,
-        public_url,
-        version,
-        es_version_actual,workspace_id,empresa_codigo,cliente_destino_id,creado_por
-      )
-      VALUES (
-        ${documentoId},
-        ${originalName},
-        ${storageKey},
-        ${sha256},
-        NULL,
-        ${String(input.areaOrigen ?? 'ALMACEN')},
-        'subido',
-        'upload_version_candidata',
-        ${String(input.observacion ?? '') || null},
-        ${JSON.stringify(metadata)}::jsonb,
-        'r2',
-        ${bucket},
-        ${storageKey},
-        NULL,
-        1,
-        false,${identity.workspaceId},${identity.empresaCodigo},${identity.clienteDestinoId},${identity.actorId}
-      )
-      RETURNING id
-    `;
-
-    const archivoId = archivoRows[0]?.id;
-    if (!archivoId) {
-      throw new BadRequestException('ARCHIVO_VERSION_NO_PERSISTIDO');
-    }
-
-    return {
-      ok: true,
-      documentoId,
-      archivoId,
-      storageProvider: 'r2',
-      storageKey,
-      esVersionActual: false,
-    };
+  async listarVersionCandidates(documentoId:number,actor:VersionDocumentalActor) {
+    return this.versionCandidates.list(documentoId,resolverIdentidadVersionDocumental({
+      workspaceId:String(actor.workspaceId),empresaCodigo:actor.empresaCodigo,clienteDestinoId:String(actor.clienteDestinoId),
+      actorId:String(actor.actorId),userId:undefined,requestId:actor.requestId,correlationId:actor.correlationId,
+    }));
   }
 
 
@@ -1074,7 +1025,7 @@ export class DocumentosUploadService {
   }) {
     const client = this.resolveS3Client();
 
-    const write=()=>client.send(
+    const write=()=>{const observed=performanceSpan('io.r2.initial_candidate_put');const pending=client.send(
       new PutObjectCommand({
         Bucket: params.bucket,
         Key: params.storageKey,
@@ -1083,7 +1034,7 @@ export class DocumentosUploadService {
         ...(this.config.get<string>('R2_NAS_ARCHIVE_ENABLED')==='true'
           ?{IfNoneMatch:'*',Metadata:{sha256:createHash('sha256').update(params.body).digest('hex')}}:{}),
       }),
-    );
+    );return observeNative(pending,()=>observed('OK',params.body.length),()=>observed('ERROR'));};
     if(this.config.get<string>('R2_NAS_ARCHIVE_ENABLED')!=='true'){await write();return;}
     const account=this.config.get<string>('R2_ACCOUNT_ID')||this.config.get<string>('CLOUDFLARE_ACCOUNT_ID');
     if(!account)throw new Error('ARCHIVADO_CUENTA_R2_REQUERIDA');

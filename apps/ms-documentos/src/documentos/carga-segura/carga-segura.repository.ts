@@ -453,7 +453,7 @@ export class CargaSeguraRepository {
       SELECT
         ${this.selection()}
       FROM documentos.carga_operaciones
-      WHERE id = ${id}::bigint
+      WHERE id = ${id}::bigint AND canal_ingreso<>'VERSION_CANDIDATA'
       LIMIT 1
     `;
 

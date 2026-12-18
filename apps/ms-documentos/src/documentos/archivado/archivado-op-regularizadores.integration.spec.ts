@@ -42,6 +42,16 @@ describe.each([
     if(fail || file.expediente_id!==exp)return [];
     events.push('reserva-confirmada');return [{id:12}];
    }
+   // Ordinary OP fixture has no eligible OC/OS accounting group.
+   if(q.includes('SELECT g.id,min(w.id)::integer AS workspace')
+     &&q.includes("p.tipo_principal IN ('OC','OS')")
+     &&q.includes('bbti_nm.nm_justificaciones')
+     &&q.includes('a.nm_contrato')
+     &&q.includes('GROUP BY g.id ORDER BY g.id')){
+    expect(v[0]).toBe(901);
+    expect(v[1]).toBe(5);
+    return [];
+   }
    throw Error('UNEXPECTED_SQL');
   });
   (sql.begin as jest.Mock).mockImplementation(async work=>{

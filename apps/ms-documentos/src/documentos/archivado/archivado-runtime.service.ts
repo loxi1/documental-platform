@@ -1,3 +1,5 @@
+import { autorizarVersionFocal, identidadVersionFocal } from './archivado-version-focal';
+import { performanceEvent } from '../../common/performance/documental-performance';
 import { idArchivadoDevAdmitido } from './archivado-seguridad';
 import { mimeArchivadoDesdeContenido, extensionArchivadoDesdeMime } from './archivado-nomenclatura';
 import { configuracionNas, origenPublicoArchivado } from './archivado-configuracion';
@@ -236,9 +238,33 @@ export class ArchivadoRuntimeService {
   }
   async procesarDocumentosConfirmados(ids:number[],archivoIds:number[]=[],actores:ActorArchivadoPostcommit[]=[]):Promise<void>{
     if(!this.automaticoHabilitado())return;
+    const focales=actores.filter(a=>a.modalidadDespacho==='ARCHIVO_EXACTO');
+    if(focales.length&&(
+      !ids.length||!archivoIds.length
+      ||ids.some(v=>!Number.isSafeInteger(v)||v<=0)
+      ||archivoIds.some(v=>!Number.isSafeInteger(v)||v<=0)))
+      throw new Error('ARCHIVADO_POSTCOMMIT_ALCANCE_FOCAL_INCOMPATIBLE');
     const documentos=[...new Set(ids)].filter(v=>Number.isSafeInteger(v)&&v>0);
     const archivos=[...new Set(archivoIds)].filter(v=>Number.isSafeInteger(v)&&v>0);
     if(!documentos.length||!archivos.length)return;
+    if(focales.length){
+      if(focales.length!==actores.length
+        ||focales.length!==archivos.length
+        ||new Set(focales.map(a=>a.archivoId)).size!==archivos.length
+        ||documentos.some(id=>!focales.some(a=>a.documentoId===id))
+        ||focales.some(a=>!documentos.includes(a.documentoId)
+          ||!archivos.includes(a.archivoId)
+          ||!Number.isSafeInteger(a.actorId)||a.actorId<=0
+          ||!Number.isSafeInteger(a.workspaceId)||Number(a.workspaceId)<=0
+          ||!Array.isArray(a.distribucionIds)
+          ||!a.distribucionIds.length
+          ||a.distribucionIds.some(id=>typeof id!=='string'
+            ||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))))
+        throw new Error('ARCHIVADO_POSTCOMMIT_ALCANCE_FOCAL_INCOMPATIBLE');
+      const autorizadas=await this.autorizarDistribucionesFocales(focales);
+      await this.despacharDistribucionesFocales(autorizadas);
+      return;
+    }
     const rows=await sql.unsafe(`SELECT a.* FROM documentos.archivados_documentales a
       JOIN documentos.documentos_archivos f ON f.id=a.archivo_id AND f.documento_id=a.documento_id AND f.version=a.version
       JOIN documentos.documentos d ON d.id=a.documento_id
@@ -254,6 +280,137 @@ export class ArchivadoRuntimeService {
       catch{/* persistent reservation records failure; the domain commit is never rolled back */}
     }
     await this.planificarDistribucionesConfirmadas(documentos,actores);
+  }
+
+  /**
+   * Authorize the complete focal batch before any P3/P5 physical work.
+   * These snapshots do not replace institutional executor revalidation.
+   */
+  private async autorizarDistribucionesFocales(
+    actores:ActorArchivadoPostcommit[],
+    repo=new ArchivadoRepository(this.db())
+  ){
+    const autorizadas:Array<
+      {id:string;actor:ActorArchivadoPostcommit}
+      & Awaited<ReturnType<ArchivadoRepository['leerDistribucionFocalAutorizada']>>
+    >=[];
+    const identidades=new Map<string,number>();
+    for(const actor of actores){
+      for(const id of new Set((actor.distribucionIds??[]).map(v=>v.toLowerCase()))){
+        const anterior=identidades.get(id);
+        if(anterior!==undefined&&anterior!==actor.archivoId)
+          throw new Error('NM_DISTRIBUCION_FOCAL_IDENTIDAD_INCOMPATIBLE');
+        identidades.set(id,actor.archivoId);
+        const acreditada=await repo.leerDistribucionFocalAutorizada(
+          id,actor.actorId,actor.workspaceId!,
+          actor.documentoId,actor.archivoId);
+        autorizadas.push({id,actor,...acreditada});
+      }
+    }
+    return autorizadas;
+  }
+
+  /** Dispatch committed obligations without reconstructing the accounting group. */
+  private async despacharDistribucionesFocales(
+    autorizadas:Awaited<ReturnType<ArchivadoRuntimeService['autorizarDistribucionesFocales']>>
+  ){
+    type Obligacion=typeof autorizadas[number];
+    const reservas=new Map<string,Obligacion[]>();
+
+    // Validate and group the complete authorized batch before physical work.
+    for(const obligacion of autorizadas){
+      const {origen,distribucion,actor}=obligacion;
+      const reserva=origen.reserva_id;
+      const id=Number(origen.id);
+      const archivoId=Number(origen.archivo_id);
+      const documentoId=Number(origen.documento_id);
+      const version=Number(origen.version);
+      const clienteId=Number(distribucion.cliente_destino_id);
+      const expedienteId=Number(distribucion.expediente_id);
+
+      if(typeof reserva!=='string'||!reserva.length
+        ||![id,archivoId,documentoId,version,clienteId,expedienteId]
+          .every(v=>Number.isSafeInteger(v)&&v>0)
+        ||archivoId!==actor.archivoId
+        ||documentoId!==actor.documentoId
+        ||typeof distribucion.deseada!=='boolean')
+        throw new Error('NM_DESPACHO_FOCAL_IDENTIDAD_NO_ACREDITADA');
+
+      const grupo=reservas.get(reserva)??[];
+      const anterior=grupo[0]?.origen;
+      if(anterior&&(
+        String(anterior.id)!==String(origen.id)
+        ||anterior.archivo_id!==origen.archivo_id
+        ||anterior.documento_id!==origen.documento_id
+        ||anterior.version!==origen.version
+        ||anterior.empresa_codigo!==origen.empresa_codigo
+        ||String(anterior.cliente_destino_id)!==String(origen.cliente_destino_id)
+        ||String(anterior.expediente_id)!==String(origen.expediente_id)
+        ||anterior.nas_destino!==origen.nas_destino
+        ||anterior.ruta_relativa!==origen.ruta_relativa
+        ||anterior.sha256!==origen.sha256
+        ||String(anterior.tamano_bytes)!==String(origen.tamano_bytes)))
+        throw new Error('NM_DESPACHO_FOCAL_RESERVA_INCOMPATIBLE');
+
+      grupo.push(obligacion);
+      reservas.set(reserva,grupo);
+    }
+
+    for(const obligaciones of reservas.values()){
+      // D10: inactive P5 obligations do not trigger independent P3 custody.
+      const activa=obligaciones.find(o=>o.distribucion.deseada===true);
+      if(activa){
+        const {origen,distribucion,actor}=activa;
+        const scope:Scope={
+          empresa:distribucion.empresa_codigo,
+          clienteId:Number(distribucion.cliente_destino_id),
+          expedienteId:Number(distribucion.expediente_id),
+          actorId:actor.actorId,
+          workspaceId:actor.workspaceId
+        };
+        const exacta:Exacta={
+          id:Number(origen.id),
+          archivoId:Number(origen.archivo_id),
+          documentoId:Number(origen.documento_id),
+          version:Number(origen.version),
+          autorizado:true
+        };
+        try{
+          // D12: contextual P5 authorization never bypasses P3 admission.
+          if(await this.permitido(origen)){
+            // D9: exact institutional custody without expediente summary.
+            const executor=await this.construirEjecutor(scope,exacta);
+            // D11: normal returns, including SIN_TRABAJO, do not prove
+            // NAS availability. P5 retains its institutional revalidation.
+            await executor.procesarReservaExacta(
+              exacta.id,exacta.archivoId,exacta.documentoId,
+              scope.empresa,scope.clienteId,scope.expedienteId,exacta.version
+            );
+          }
+        }catch(error){
+          performanceEvent('physical.dispatch.failed',{outcome:'ERROR'});
+          // Preserve durable obligations; do not dispatch this failed group.
+          continue;
+        }
+      }
+
+      for(const {id,distribucion,actor} of obligaciones){
+        try{
+          // DIRECTA, COPIA, COMPLETADO and inactive obligations retain
+          // their institutional evaluation and physical revalidation.
+          await this.procesarDistribucionScoped({
+            empresa:distribucion.empresa_codigo,
+            clienteId:Number(distribucion.cliente_destino_id),
+            expedienteId:Number(distribucion.expediente_id),
+            actorId:actor.actorId,
+            workspaceId:actor.workspaceId
+          },id);
+        }catch(error){
+          performanceEvent('physical.dispatch.failed',{outcome:'ERROR'});
+          // The committed obligation remains recoverable.
+        }
+      }
+    }
   }
   private async planificarDistribucionesConfirmadas(documentos:number[],actores:ActorArchivadoPostcommit[]){
     const seen=new Set<string>();
@@ -388,6 +545,264 @@ export class ArchivadoRuntimeService {
       for(const id of new Set(ids)){await this.procesarDistribucionScoped({...s,actorId:actor,workspaceId},id);recuperadas++;}
     }
     return {recuperadas};
+  }
+
+  /**
+   * Recover existing durable P5 obligations for one exact file.
+   * Empty discovery is not proof that planning is unnecessary.
+   * No group planning or broad custody sweep is performed here.
+   */
+  private async recuperarCustodiaFocalExistente(
+    s:Scope,documentoId:number,archivoId:number,version:number
+  ){
+    const expedienteId=s.expedienteId;
+    if(expedienteId===null
+      ||![documentoId,archivoId,version,s.actorId,s.workspaceId,
+      s.clienteId,expedienteId]
+      .every(v=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0)
+      ||typeof s.empresa!=='string'||!s.empresa.trim())
+      throw new Error('NM_RECUPERACION_FOCAL_CONTEXTO_INVALIDO');
+
+    const repo=new ArchivadoRepository(this.db());
+
+    const ids=await repo.descubrirDistribucionesFocales(
+      documentoId,archivoId,version,
+      s.empresa,s.clienteId,expedienteId
+    );
+
+    if(!ids.length)
+      return {estado:'SIN_DISTRIBUCIONES_DESCUBIERTAS' as const,
+        obligaciones:0};
+
+    const actor:ActorArchivadoPostcommit={
+      documentoId,archivoId,
+      actorId:s.actorId!,
+      workspaceId:s.workspaceId!,
+      modalidadDespacho:'ARCHIVO_EXACTO',
+      distribucionIds:ids
+    };
+
+    const autorizadas=await this.autorizarDistribucionesFocales([actor]);
+
+    // Reconcile discovery with the authorized identity before dispatch.
+    if(autorizadas.length!==ids.length
+      ||autorizadas.some(o=>
+        Number(o.origen.version)!==version
+        ||o.origen.empresa_codigo!==s.empresa
+        ||Number(o.origen.cliente_destino_id)!==s.clienteId
+        ||Number(o.origen.expediente_id)!==expedienteId))
+      throw new Error('NM_RECUPERACION_FOCAL_IDENTIDAD_INCOMPATIBLE');
+
+    await this.despacharDistribucionesFocales(autorizadas);
+
+    // Dispatch evaluation is not a certification of NAS availability.
+    return {estado:'DESPACHO_EVALUADO' as const,
+      obligaciones:ids.length};
+  }
+
+  /**
+   * Reconcile missing obligations for an already confirmed exact P3.
+   * All durable planning and P4 authorization share one transaction.
+   * No physical dispatch is performed by this method.
+   */
+  private async reconciliarCustodiaFocalExistente(
+    s:Scope,documentoId:number,archivoId:number,version:number
+  ){
+    const expedienteId=s.expedienteId;
+    if(expedienteId===null
+      ||![documentoId,archivoId,version,s.actorId,s.workspaceId,
+        s.clienteId,expedienteId]
+        .every(v=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0)
+      ||typeof s.empresa!=='string'||!s.empresa.trim())
+      throw new Error('NM_RECUPERACION_FOCAL_CONTEXTO_INVALIDO');
+
+    return sql.begin(async tx=>{
+      await tx.unsafe('SET LOCAL jit=off');
+
+      const db:ArchivadoSql={
+        query:async<T>(q:string,v:unknown[])=>
+          await tx.unsafe(q,v as any[]) as T[]
+      };
+
+      return this.reconciliarCustodiaFocalEnTransaccion(
+        db,s,documentoId,archivoId,version
+      );
+    });
+  }
+
+  /**
+   * Shared focal reconciliation using the caller's transaction.
+   * Does not open a transaction or dispatch physical work.
+   */
+  private async reconciliarCustodiaFocalEnTransaccion(
+    db:ArchivadoSql,s:Scope,
+    documentoId:number,archivoId:number,version:number
+  ){
+    const expedienteId=s.expedienteId;
+    if(expedienteId===null
+      ||![documentoId,archivoId,version,s.actorId,s.workspaceId,
+        s.clienteId,expedienteId]
+        .every(v=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0)
+      ||typeof s.empresa!=='string'||!s.empresa.trim())
+      throw new Error('NM_RECUPERACION_FOCAL_CONTEXTO_INVALIDO');
+
+    const repo=new ArchivadoRepository(db);
+
+
+    // Case B requires an existing confirmed P3 with exact ownership.
+    const custodia=await db.query<{id:string}>(`
+      SELECT a.id
+      FROM documentos.archivados_documentales a
+      JOIN documentos.documentos_archivos f
+        ON f.id=a.archivo_id
+        AND f.documento_id=a.documento_id
+        AND f.version=a.version
+      JOIN documentos.documentos doc ON doc.id=a.documento_id
+      JOIN bbti_nm.destinos_fisicos_documentales po
+        ON po.id=a.reserva_id
+        AND po.propietario_tipo='ARCHIVADO'
+        AND po.archivado_propietario=a.reserva_id
+        AND po.distribucion_propietario IS NULL
+        AND po.nas_destino=a.nas_destino
+        AND po.ruta_original=a.ruta_relativa
+        AND po.sha256=a.sha256
+        AND po.tamano_bytes=a.tamano_bytes
+      WHERE a.documento_id=$1::integer
+        AND a.archivo_id=$2::integer
+        AND a.version=$3::integer
+        AND a.empresa_codigo=$4::text
+        AND a.cliente_destino_id=$5::integer
+        AND a.expediente_id=$6::bigint
+        AND a.confirmado_en IS NOT NULL
+        AND doc.estado='confirmado'
+        AND doc.cliente_abreviatura=a.empresa_codigo
+        AND f.empresa_codigo=a.empresa_codigo
+        AND f.cliente_destino_id=a.cliente_destino_id
+        AND f.expediente_id=a.expediente_id
+        AND f.hash_sha256=a.sha256`,
+      [documentoId,archivoId,version,
+        s.empresa,s.clienteId,expedienteId]);
+
+    if(custodia.length!==1)
+      throw new Error('NM_RECUPERACION_FOCAL_P3_NO_ACREDITADO');
+
+    const descubrir=()=>repo.descubrirDistribucionesFocales(
+      documentoId,archivoId,version,
+      s.empresa,s.clienteId,expedienteId
+    );
+
+    const existentes=await descubrir();
+
+    const acreditar=async(ids:string[])=>{
+      const actor:ActorArchivadoPostcommit={
+        documentoId,archivoId,
+        actorId:s.actorId!,
+        workspaceId:s.workspaceId!,
+        modalidadDespacho:'ARCHIVO_EXACTO',
+        distribucionIds:ids
+      };
+
+      const autorizadas=await this.autorizarDistribucionesFocales(
+        [actor],repo
+      );
+
+      if(autorizadas.length!==ids.length
+        ||autorizadas.some(o=>
+          Number(o.origen.id)!==Number(custodia[0].id)
+          ||Number(o.origen.version)!==version
+          ||o.origen.empresa_codigo!==s.empresa
+          ||Number(o.origen.cliente_destino_id)!==s.clienteId
+          ||Number(o.origen.expediente_id)!==expedienteId))
+        throw new Error('NM_RECUPERACION_FOCAL_IDENTIDAD_INCOMPATIBLE');
+
+      return autorizadas;
+    };
+
+    // Reject incompatible existing ownership before creating anything.
+    if(existentes.length)await acreditar(existentes);
+
+    // Reconcile even when some durable obligations already exist.
+    const planificadas=await repo.planificarDocumentoNm(
+      documentoId,s.actorId!,s.workspaceId!,archivoId,
+      'RECONCILIAR_FALTANTES'
+    );
+
+    const persistidas=await descubrir();
+    const ids=[...new Set(
+      [...existentes,...planificadas,...persistidas]
+        .map(id=>id.toLowerCase())
+    )].sort();
+
+    // Every returned obligation must be visible in this transaction.
+    const durables=new Set(persistidas);
+    if(ids.some(id=>!durables.has(id)))
+      throw new Error('NM_RECUPERACION_FOCAL_P5_NO_DURABLE');
+
+    // Absence is not proof of legitimate non-eligibility.
+    if(!ids.length)
+      throw new Error('NM_RECUPERACION_FOCAL_ELEGIBILIDAD_NO_ACREDITADA');
+
+    const autorizadas=await acreditar(ids);
+
+    return {
+      estado:'OBLIGACIONES_RECONCILIADAS' as const,
+      obligaciones:ids.length,
+      autorizadas
+    };
+  }
+
+  /** Internal integration only: no endpoint is exposed by this implementation. */
+  private async confirmarVersionAceptadaFocal(expedienteId:number,documentoId:number,archivoId:number,
+    version:number,authorization?:string){
+    this.requireEnabled();
+    const s=await this.scope(expedienteId,authorization,true);
+    if(!this.documental||!this.postcommit)throw new Error('ARCHIVADO_RECONCILIACION_FOCAL_REQUERIDA');
+    const db=(tx:{unsafe:(q:string,v:any[])=>PromiseLike<any[]>}):ArchivadoSql=>({
+      query:async<T>(q:string,v:unknown[])=>await tx.unsafe(q,v) as T[]
+    });
+    return this.documental.conConfirmacion(async()=>{
+      const proof=await sql.begin(async tx=>{
+        await tx.unsafe('SET LOCAL jit=off');
+        return autorizarVersionFocal(db(tx),s,documentoId,archivoId,version);
+      });
+      const identity=identidadVersionFocal(proof);
+      const revalidar=async(tx:{unsafe:(q:string,v:any[])=>PromiseLike<any[]>},confirmacion=false)=>{
+        const current=await autorizarVersionFocal(db(tx),s,documentoId,archivoId,version,confirmacion,proof);
+        if(identidadVersionFocal(current)!==identity)throw new Error('ARCHIVADO_VERSION_FOCAL_CONTEXTO_CAMBIO');
+      };
+      return this.documental!.conMaterializacionVersionFocal(proof,
+        {actorId:s.actorId!,workspaceId:s.workspaceId!},revalidar,
+        plan=>sql.begin(async tx=>{
+          await tx.unsafe('SET LOCAL jit=off');
+          await revalidar(tx,true);
+          // The original-context CAS is permitted only after authorization under institutional locks.
+          if(proof.f.expediente_id==null){
+            const rows=await tx.unsafe(`UPDATE documentos.documentos_archivos SET expediente_id=$2::bigint
+              WHERE id=$1 AND documento_id=$3 AND version=$4 AND empresa_codigo=$5 AND cliente_destino_id=$6
+                AND expediente_id IS NULL RETURNING id`,[archivoId,expedienteId,documentoId,version,s.empresa,s.clienteId]);
+            if(rows.length!==1)throw new Error('ARCHIVADO_VERSION_CONTEXTO_CAS');
+          }
+          // Existing confirmed custody is authoritative even after R2 removal/provider changes.
+          // Reconciliation rechecks exact P3/P4 ownership; no ordinary admission/materialization hook.
+          if(Number(proof.f.custodias_confirmadas)===1){
+            const result=await this.reconciliarCustodiaFocalEnTransaccion(db(tx),s,documentoId,archivoId,version);
+            this.postcommit!.registrar(documentoId,archivoId,{actorId:s.actorId!,workspaceId:s.workspaceId!,
+              modalidadDespacho:'ARCHIVO_EXACTO',distribucionIds:result.autorizadas.map(o=>o.id)});
+            return {estado:'CONFIRMACION_FOCAL_DURABLE' as const,documentoId,archivoId,version,obligaciones:result.obligaciones};
+          }
+          if(plan)await this.documental!.aplicarMaterializacionVersionFocal(tx,plan);
+          const transaction=db(tx);
+          let obligaciones=0;
+          await this.documental!.registrarDocumentoConfirmado(tx,documentoId,s.actorId!,
+            'REGULARIZACION_VERSION_FOCAL',archivoId,s.workspaceId!, 'ARCHIVO_EXACTO','ARCHIVO_EXACTO',
+            async(doc,file,v)=>{
+              const result=await this.reconciliarCustodiaFocalEnTransaccion(transaction,s,doc,file,v);
+              obligaciones=result.obligaciones;
+              return result.autorizadas.map(o=>o.id);
+            },true);
+          return {estado:'CONFIRMACION_FOCAL_DURABLE' as const,documentoId,archivoId,version,obligaciones};
+        }));
+    });
   }
 
   async regularizar(expedienteId:number,authorization?:string){

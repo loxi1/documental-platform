@@ -1,3 +1,5 @@
+import { causalAEligible, causalFunctionalOwner, accreditCausalTransaction } from '../common/performance/documental-performance';
+import { performanceEvent, performanceSpan, observeTransaction, performanceScenario } from '../common/performance/documental-performance';
 import { exigirAdmisionDocumentoFinanciero } from '../documental-v2/finanzas/admision-economica';
 import { exigirIdentidadVersionNm, exigirIdentidadPermanenteOcos } from './nm-identidad-version';
 import { ejecutarConfirmacion } from './archivado/archivado-postcommit';
@@ -1846,6 +1848,8 @@ export class DocumentosRepository {
   }) {
     let planMaestro:any;
     const ejecutar = async (tx: SqlExecutor) => {
+      const writer = performanceSpan('version.writer');
+      performanceEvent('version.branch',{outcome:params.recuperacionAlmacen?'RECOVERY_ALMACEN':params.recuperacionCompras?'RECOVERY_COMPRAS':'ORDINARY',documentId:params.documentoId,fileId:params.archivoId});
       if(!params.recuperacionAlmacen&&!params.recuperacionCompras){
       // Ordinary version entries lock the same ordered file set before document rows.
       // The pre-materialized version is checked again under these final locks.
@@ -1855,7 +1859,9 @@ export class DocumentosRepository {
         WHERE id=${params.documentoId}::integer OR id IN (SELECT documento_id FROM documentos.documentos_archivos WHERE id=${params.archivoId}::integer)
         ORDER BY id FOR UPDATE`;
       }
+      performanceEvent('version.initial_locks.completed');
       if (params.recuperacionAlmacen) {
+        const recoveryStage = performanceSpan('version.recovery_context');
         const r = params.recuperacionAlmacen;
         const recovery = new AlmacenRecuperacionRepository();
         await recovery.bloquear(tx, r.contexto, r.documentoIdCandidato, params.archivoId, params.documentoId);
@@ -1870,6 +1876,7 @@ export class DocumentosRepository {
         if (!candidato || !['GUIA_REMISION','FACTURA'].includes(candidato.tipoDocumental) || candidato.accionSugerida !== 'AGREGAR_VERSION'
           || candidato.documentoIdDestino !== params.documentoId)
           this.throwDomainError('VERSION_CANDIDATO_CAMBIO', 'El candidato o el contexto de destino cambió');
+        recoveryStage();
       }
       const recuperacion = params.recuperacionCompras;
       if (recuperacion) {
@@ -1942,6 +1949,7 @@ export class DocumentosRepository {
       if(documento.tipo_documental==='NOTA_INGRESO')throw new ConflictException('NM_NI_SIN_VERSIONES');
       if(archivo.metadata?.versionado?.accion==='AGREGADO_COMO_VERSION' && Number(archivo.documento_id)===params.documentoId){
         await this.archivado?.registrarDocumentoConfirmado(tx,params.documentoId,params.usuarioId??null,'VERSION_REPLAY',params.archivoId,params.workspaceId);
+        performanceScenario('E03');performanceEvent('version.replay.satisfied');writer();
         return {ok:true,idempotente:true,documento,archivo,documentoId:params.documentoId,archivoId:params.archivoId,version:archivo.version};
       }
       if(documento.nm_contrato){
@@ -2101,6 +2109,7 @@ export class DocumentosRepository {
 
       if(planMaestro)await this.archivado!.aplicarVersionMaestraNm(tx,planMaestro);
       await this.archivado?.registrarDocumentoConfirmado(tx,Number(params.documentoId),params.usuarioId??null,'VERSION_ACEPTADA',Number(params.archivoId),params.workspaceId);
+      performanceEvent('version.explicit_sql.near_end',{conceptualPoint:'T07',quality:'PARTIALLY_OBSERVABLE'});writer();
       const archivoFinal=planMaestro?(await tx`SELECT * FROM documentos.documentos_archivos WHERE id=${params.archivoId}::integer`)[0]:archivoActualizado;
       return {
         ok: true,
@@ -2117,8 +2126,8 @@ export class DocumentosRepository {
     };
     // Keep legacy Almacén semantics; only this guarded fallback uses serializable isolation.
     return ejecutarConfirmacion(this.archivado,()=>{
-      const commit=()=>params.recuperacionCompras || params.recuperacionAlmacen
-        ? sql.begin('isolation level serializable',ejecutar):sql.begin(ejecutar);
+      const commit=()=>causalFunctionalOwner(()=>observeTransaction<Awaited<ReturnType<typeof ejecutar>>,SqlExecutor>(fn=>params.recuperacionCompras || params.recuperacionAlmacen
+        ? sql.begin('isolation level serializable',fn):sql.begin(fn),causalAEligible()?async tx=>{await accreditCausalTransaction(tx,'A');return ejecutar(tx);}:ejecutar));
       return this.archivado?.conVersionMaestraNm
         ? this.archivado.conVersionMaestraNm(sql,params.documentoId,params.archivoId,p=>{planMaestro=p;return commit();})
         : commit();

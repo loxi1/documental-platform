@@ -47,4 +47,136 @@ describe('Institutional NM NAS distribution executor (offline)',()=>{
  it('logical retirement never calls physical deletion',async()=>{
   const h=fixture();h.d.deseada=false;expect(await h.service.procesarDistribucionExacta(h.d.id,4,5)).toBe('RETIRADA_NO_AUTORIZADA');expect(h.nas.publicarSinReemplazo).not.toHaveBeenCalled();expect(h.r2.eliminarExacto).not.toHaveBeenCalled();
  });
+ it.each(['DIRECTA','COPIA'])(
+  'inactive %s never initiates physical work or changes custody',
+  async modalidad=>{
+   const h=fixture();
+   h.d.modalidad=modalidad;
+   h.d.deseada=false;
+   h.d.trabajo_estado='COMPLETADO';
+   h.origen.nas_estado='VERIFICADO';
+
+   const resultado=await h.service.procesarDistribucionExacta(
+    h.d.id,4,5
+   );
+
+   expect(resultado).toBe(
+    modalidad==='DIRECTA'
+     ?'DIRECTA_NO_DISPONIBLE'
+     :'RETIRADA_NO_AUTORIZADA'
+   );
+
+   expect(h.repo.leerDistribucionAutorizada)
+    .toHaveBeenCalledTimes(2);
+
+   for(const operation of [
+    h.repo.reclamarDistribucion,
+    h.repo.iniciarDistribucion,
+    h.repo.renovarDistribucion,
+    h.repo.responderDistribucion,
+    h.repo.acreditarDistribucion,
+    h.repo.finalizarDistribucion,
+    h.repo.marcarDistribucionIncierta,
+    h.repo.registrarEjecutorDistribucionDetenido,
+    h.nas.leerContenido,
+    h.nas.publicarSinReemplazo,
+    h.nas.verificar,
+    h.r2.leer,
+    h.r2.eliminarExacto
+   ])expect(operation).not.toHaveBeenCalled();
+  }
+ );
+
+ it('DIRECTA completed is unavailable until P3 is verified',
+  async()=>{
+   const h=fixture();
+   h.d.modalidad='DIRECTA';
+   h.d.trabajo_estado='COMPLETADO';
+   h.d.nas_estado='PENDIENTE';
+   h.origen.nas_estado='PENDIENTE';
+
+   expect(await h.service.procesarDistribucionExacta(
+    h.d.id,4,5
+   )).toBe('DIRECTA_NO_DISPONIBLE');
+
+   expect(h.repo.reclamarDistribucion).not.toHaveBeenCalled();
+   expect(h.nas.publicarSinReemplazo).not.toHaveBeenCalled();
+   expect(h.nas.verificar).not.toHaveBeenCalled();
+   expect(h.r2.eliminarExacto).not.toHaveBeenCalled();
+  }
+ );
+
+ it('DIRECTA completed derives availability from verified P3',
+  async()=>{
+   const h=fixture();
+   h.d.modalidad='DIRECTA';
+   h.d.trabajo_estado='COMPLETADO';
+   h.d.nas_estado='PENDIENTE';
+   h.origen.nas_estado='VERIFICADO';
+
+   expect(await h.service.procesarDistribucionExacta(
+    h.d.id,4,5
+   )).toBe('DIRECTA_DISPONIBLE');
+
+   expect(h.repo.reclamarDistribucion).not.toHaveBeenCalled();
+   expect(h.nas.publicarSinReemplazo).not.toHaveBeenCalled();
+   expect(h.r2.eliminarExacto).not.toHaveBeenCalled();
+  }
+ );
+
+ it('completed COPIA with verified destination delegates verification',
+  async()=>{
+   const h=fixture();
+   h.d.trabajo_estado='COMPLETADO';
+   h.d.nas_estado='VERIFICADO';
+
+   expect(await h.service.procesarDistribucionExacta(
+    h.d.id,4,5
+   )).toBe('DISTRIBUCION_VERIFICADA');
+
+   expect(h.repo.reclamarDistribucion)
+    .toHaveBeenCalledWith(
+     expect.objectContaining({id:h.d.id}),
+     'VERIFICAR',
+     expect.any(Date)
+    );
+
+   expect(h.nas.verificar).toHaveBeenCalled();
+   expect(h.repo.acreditarDistribucion).toHaveBeenCalled();
+   expect(h.repo.finalizarDistribucion).toHaveBeenCalled();
+
+   expect(h.repo.iniciarDistribucion).not.toHaveBeenCalled();
+   expect(h.nas.publicarSinReemplazo).not.toHaveBeenCalled();
+   expect(h.r2.leer).not.toHaveBeenCalled();
+   expect(h.r2.eliminarExacto).not.toHaveBeenCalled();
+  }
+ );
+
+ it('revalidation observes retirement before claiming physical work',
+  async()=>{
+   const h=fixture();
+
+   h.repo.leerDistribucionAutorizada
+    .mockResolvedValueOnce({
+     distribucion:{...h.d,deseada:true},
+     origen:h.origen
+    })
+    .mockResolvedValueOnce({
+     distribucion:{...h.d,deseada:false},
+     origen:h.origen
+    });
+
+   expect(await h.service.procesarDistribucionExacta(
+    h.d.id,4,5
+   )).toBe('RETIRADA_NO_AUTORIZADA');
+
+   expect(h.repo.reclamarDistribucion).not.toHaveBeenCalled();
+   expect(h.nas.leerContenido).not.toHaveBeenCalled();
+   expect(h.nas.publicarSinReemplazo).not.toHaveBeenCalled();
+   expect(h.nas.verificar).not.toHaveBeenCalled();
+   expect(h.repo.acreditarDistribucion).not.toHaveBeenCalled();
+   expect(h.r2.eliminarExacto).not.toHaveBeenCalled();
+  }
+ );
+
 });

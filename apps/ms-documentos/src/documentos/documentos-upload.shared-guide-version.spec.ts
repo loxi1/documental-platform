@@ -19,7 +19,10 @@ function fixture({native=true,type='GUIA_REMISION',custodies=[master],invoiceDat
  const repo=new PeriodoDocumentalR2Repository();const historical=jest.spyOn(repo,'resolverParaVersion');
  if(!native)historical.mockResolvedValue({fecha:new Date('2026-04-10T00:00:00Z')} as any);
  const svc:any=new DocumentosUploadService({get:()=> 'true'} as any,{} as any,{} as any,repo);
- const put=jest.spyOn(svc,'subirAR2').mockResolvedValue(undefined);jest.spyOn(svc,'resolveBucket').mockReturnValue('dev-bucket');
+ const put=jest.spyOn(svc.versionCandidates,'run').mockImplementation(async(...args:any[])=>({archivoId:900,documentoId:828,storageKey:args[6].prefix+'abcdef__guia.pdf'}));
+ const submit=svc.subirVersionDocumentoExistente.bind(svc);
+ svc.subirVersionDocumentoExistente=(id:any,f:any,input:any,a:any)=>submit(id,f,{operationId:'2ad0188b-de68-4e38-b8b2-311b35484dd6',...input},a);
+ jest.spyOn(svc,'resolveBucket').mockReturnValue('dev-bucket');
  return{svc,put,historical,query};
 }
 describe('native shared Guide candidate admission (offline, no real storage)',()=>{
@@ -30,7 +33,7 @@ describe('native shared Guide candidate admission (offline, no real storage)',()
    expect(h.historical).not.toHaveBeenCalled();expect(h.put).toHaveBeenCalledTimes(1);
    expect(result.storageKey).toMatch(/^documentos\/RECEPCIONES\/BBTEC\/[0-9a-f-]+__guia[.]pdf$/);
    const qs=h.query.mock.calls.map(c=>c[0].join('?'));
-   expect(qs.filter(q=>q.includes('INSERT INTO documentos.documentos_archivos'))).toHaveLength(1);
+   expect(qs.some(q=>q.includes('INSERT INTO documentos.documentos_archivos'))).toBe(false); // delegated to durable consumer, covered by its transactional tests
    const proof=qs.find(q=>q.includes('JOIN documentos.archivados_documentales'))!;
    expect(proof).not.toMatch(/JOIN documentos[.]documentos factura|factura_documento_id|LIMIT|MIN\(|MAX\(/);
    expect(proof).toContain('g.id=d.nm_grupo_origen');
@@ -65,17 +68,10 @@ describe('native shared Guide candidate admission (offline, no real storage)',()
     expect(query).toContain(guard);
  });
 
- it('uses exactly one real SDK PutObject command and one candidate INSERT under the existing physical fence',async()=>{
-  const h=fixture();h.put.mockRestore();
-  h.svc.config.get=(k:string)=>k==='R2_NAS_ARCHIVE_ENABLED'?'true':k==='R2_ACCOUNT_ID'?'synthetic-account':undefined;
-  const send=jest.fn().mockResolvedValue({});jest.spyOn(h.svc,'resolveS3Client').mockReturnValue({send});
-  const c={unsafe:jest.fn(async(q:string)=>q.includes('pg_try_advisory_lock')?[{locked:true}]:[]),release:jest.fn()};
-  (sql as any).reserve.mockResolvedValue(c);
-  const result=await h.svc.subirVersionDocumentoExistente(828,file,{},actor);
-  expect(send).toHaveBeenCalledTimes(1);expect(send.mock.calls[0][0].constructor.name).toBe('PutObjectCommand');
-  expect(send.mock.calls[0][0].input).toMatchObject({Key:result.storageKey,IfNoneMatch:'*',Bucket:'dev-bucket'});
-  expect(h.query.mock.calls.filter(c=>c[0].join('').includes('INSERT INTO documentos.documentos_archivos'))).toHaveLength(1);
-  expect(c.unsafe.mock.calls.some(([q])=>q.includes('pg_try_advisory_lock'))).toBe(true);expect(c.release).toHaveBeenCalledTimes(1);
+ it('delegates exactly one candidate operation with the validated master prefix and immutable bytes',async()=>{
+  const h=fixture();await h.svc.subirVersionDocumentoExistente(828,file,{},actor);
+  expect(h.put).toHaveBeenCalledTimes(1);
+  expect(h.put.mock.calls[0][6]).toMatchObject({prefix:'documentos/RECEPCIONES/BBTEC/',body:file.buffer,bytes:file.buffer.length});
  });
 
 });

@@ -325,7 +325,13 @@ export class DocumentosController {
   @ApiOperation({ summary: 'Listar versiones/archivos físicos de un documento lógico' })
   @ApiParam({ name: 'id', example: 3747 })
   @Get(':id/archivos')
-  findArchivosByDocumentoId(@Param('id', ParseIntPipe) id: number) {
+  async findArchivosByDocumentoId(@Param('id', ParseIntPipe) id: number,
+    @Query('operacionesVersion') operations?: string, @Headers() headers:Record<string,string|undefined> = {}) {
+    if (operations === 'true') {
+      const actor = resolverIdentidadVersionDocumental({workspaceId:headers['x-workspace-id'],empresaCodigo:headers['x-empresa-codigo'],
+        clienteDestinoId:headers['x-cliente-destino-id'],actorId:headers['x-actor-id'],userId:headers['x-user-id'],requestId:headers['x-request-id'],correlationId:headers['x-correlation-id']});
+      return {operacionesVersion:await this.upload.listarVersionCandidates(id,actor)};
+    }
     return this.service.findArchivosByDocumentoId(id);
   }
 
@@ -346,7 +352,7 @@ export class DocumentosController {
   ) {
     const file = files?.file?.[0] ?? files?.archivo?.[0];
 
-    if (!file) {
+    if (!file && body.recuperar !== true && body.recuperar !== 'true') {
       throw new BadRequestException('ARCHIVO_REQUERIDO');
     }
 

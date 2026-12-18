@@ -1,3 +1,4 @@
+import { performanceEvent, performanceSpan } from '../../common/performance/documental-performance';
 import { pruebaEliminacionCoherente } from './archivado-seguridad';
 import { createHash, randomUUID } from 'node:crypto';
 import { ArchivadoRepository, type ArchivadoRow, type LeaseArchivado } from './archivado.repository';
@@ -81,6 +82,7 @@ export class ArchivadoMoveService {
       reservaId, archivoId, documentoId, empresa, clienteId, expedienteId, ...(version===undefined?[]:[version]),
     );
     if (!row) return 'SIN_TRABAJO';
+    performanceEvent('physical.job.claimed',{conceptualPoint:'T13',reservationId:row.reserva_id,fileId:Number(row.archivo_id),documentId:Number(row.documento_id)});
 
     return this.disponibilidad.conExclusion
       ? this.disponibilidad.conExclusion(row, () => this.procesarReclamado(row))
@@ -188,12 +190,13 @@ export class ArchivadoMoveService {
       if(await this.r2.comprobar(row)==='AUSENTE')await this.repo.observarAusencia(lease,intentoIniciado);
       const renovacion = () => this.repo.renovar(lease);
       await renovacion();
+      const transfer=performanceSpan('io.nas.publish_or_verify',{reservationId:row.reserva_id});
       await transferirContenidoNas(row,this.r2,this.nas,renovacion,
-        ruta=>this.repo.registrarStaging(lease,ruta),row.nas_estado==='VERIFICADO'||intentoIniciado);
+        ruta=>this.repo.registrarStaging(lease,ruta),row.nas_estado==='VERIFICADO'||intentoIniciado);transfer();
       // Persist NAS availability before exercising the actual viewer query.
       await this.repo.nasVerificado(lease,row.sha256,Number(row.tamano_bytes),false);
       const lectura = await this.disponibilidad.verificarLectura(row);
-      if (lectura) await this.repo.nasVerificado(lease,row.sha256,Number(row.tamano_bytes),true);
+      if (lectura) {await this.repo.nasVerificado(lease,row.sha256,Number(row.tamano_bytes),true);performanceEvent('physical.availability.verified',{conceptualPoint:'T14',reservationId:row.reserva_id,bytes:Number(row.tamano_bytes)});}
       if (!lectura) {
         await this.repo.liberar(lease,'ARCHIVADO_VISOR_PENDIENTE',intentoIniciado);
         return 'NAS_VERIFICADO_VISOR_PENDIENTE';

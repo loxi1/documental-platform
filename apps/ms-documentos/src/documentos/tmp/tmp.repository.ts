@@ -24,6 +24,7 @@ export interface TmpIntegration {
   persist(tx: Connection, row: TmpRow, destination: string): Promise<void>;
 }
 export function assertTmpIntegration(row: TmpRow, integration?: TmpIntegration) {
+  if (row.canal_ingreso === 'VERSION_CANDIDATA') throw new ConflictException('TMP_CONSUMER_NOT_SUPPORTED');
   const required = row.metadata?.integration;
   if (required && (!integration || required.consumer !== integration.consumer || required.identity !== integration.identity)) {
     throw new ConflictException('TMP_INTEGRATION_REQUIRED');
@@ -117,7 +118,7 @@ export class TmpRepository {
   async reserve(c: Connection, actor: Identity, file: { name: string; mime: string; size: number; hash: string }, fingerprint: string, bucket: string, context?: ComprasFacturaContext): Promise<TmpRow> {
     return this.transaction(c, async tx => {
       const aliasKey = actor.idempotencyKey;
-      const previous = await tx`SELECT * FROM documentos.carga_operaciones WHERE operacion_tipo='tmp'
+      const previous = await tx`SELECT * FROM documentos.carga_operaciones WHERE operacion_tipo='tmp' AND canal_ingreso<>'VERSION_CANDIDATA'
         AND workspace_id=${actor.workspaceId} AND empresa_codigo=${actor.empresaCodigo}
         AND (idempotency_key=${aliasKey} OR (metadata->'comprasTempAliases') ? ${aliasKey}) FOR UPDATE`;
       const equivalent = context ? this.comprasEquivalence(actor, file, bucket, context) : null;
@@ -137,7 +138,7 @@ export class TmpRepository {
       }
       if (context) {
         await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`tmp:compras-factura:${equivalent}`}, 0))`;
-        const candidates = await tx`SELECT * FROM documentos.carga_operaciones WHERE operacion_tipo='tmp'
+        const candidates = await tx`SELECT * FROM documentos.carga_operaciones WHERE operacion_tipo='tmp' AND canal_ingreso<>'VERSION_CANDIDATA'
           AND actor_id=${actor.actorId} AND workspace_id=${actor.workspaceId} AND empresa_codigo=${actor.empresaCodigo}
           AND cliente_destino_id=${actor.clienteDestinoId} AND hash_sha256=${file.hash}
           AND content_type=${file.mime} AND tamano_bytes=${file.size} AND storage_provider='r2' AND storage_bucket=${bucket}
@@ -193,7 +194,7 @@ export class TmpRepository {
     if (context) {
       // workspaceId identifica una asignación personal, no el ámbito compartido.
       // Validar ambas asignaciones sin cambiar el workspace ni actor de la carga.
-      const [row] = await c`SELECT * FROM documentos.carga_operaciones carga WHERE id=${id} AND operacion_tipo='tmp'
+      const [row] = await c`SELECT * FROM documentos.carga_operaciones carga WHERE id=${id} AND operacion_tipo='tmp' AND canal_ingreso<>'VERSION_CANDIDATA'
         AND empresa_codigo=${actor.empresaCodigo}
         AND cliente_destino_id=${actor.clienteDestinoId}
         AND metadata->'comprasFactura'=${c.json(JSON.stringify(context))}::jsonb
@@ -219,7 +220,7 @@ export class TmpRepository {
       await this.assertDocumentalScope(c, row, context);
       return row;
     }
-    const [row] = await c`SELECT * FROM documentos.carga_operaciones WHERE id=${id} AND operacion_tipo='tmp'
+    const [row] = await c`SELECT * FROM documentos.carga_operaciones WHERE id=${id} AND operacion_tipo='tmp' AND canal_ingreso<>'VERSION_CANDIDATA'
       AND actor_id=${actor.actorId} AND workspace_id=${actor.workspaceId} AND empresa_codigo=${actor.empresaCodigo}
       AND cliente_destino_id=${actor.clienteDestinoId}`;
     if (!row) throw new NotFoundException('TEMP no disponible');
@@ -227,7 +228,7 @@ export class TmpRepository {
   }
   async listCompras(c: Connection, actor: TmpActor, context: ComprasFacturaContext): Promise<TmpRow[]> {
     await this.assertDocumentalScope(c, { empresa_codigo: actor.empresaCodigo, cliente_destino_id: actor.clienteDestinoId }, context);
-    return c`SELECT * FROM documentos.carga_operaciones carga WHERE operacion_tipo='tmp'
+    return c`SELECT * FROM documentos.carga_operaciones carga WHERE operacion_tipo='tmp' AND canal_ingreso<>'VERSION_CANDIDATA'
       AND empresa_codigo=${actor.empresaCodigo}
       AND cliente_destino_id=${actor.clienteDestinoId}
       AND metadata->'comprasFactura'=${c.json(JSON.stringify(context))}::jsonb
@@ -255,7 +256,7 @@ export class TmpRepository {
   async saveDocumentalMetadata(c: Connection, id: number, metadata: Record<string, any>) {
     await c`UPDATE documentos.carga_operaciones SET metadata=${c.json(JSON.stringify(metadata))}::jsonb
       || CASE WHEN metadata ? 'comprasTempAliases' THEN jsonb_build_object('comprasTempAliases',metadata->'comprasTempAliases') ELSE '{}'::jsonb END,
-      actualizado_en=now() WHERE id=${id} AND operacion_tipo='tmp'`;
+      actualizado_en=now() WHERE id=${id} AND operacion_tipo='tmp' AND canal_ingreso<>'VERSION_CANDIDATA'`;
   }
   async assertDocumentalScope(c: Connection, row: TmpRow, input: any) {
     const contexts=[row.metadata?.comprasFactura,row.metadata?.borradorDocumental].filter(x=>x&&typeof x==='object');
@@ -428,7 +429,7 @@ export class TmpRepository {
     // arbitrary promoted document when the pending candidate no longer exists.
     const promoted = await c`
       SELECT * FROM documentos.carga_operaciones
-      WHERE operacion_tipo='tmp' AND actor_id=${actor.actorId}
+      WHERE operacion_tipo='tmp' AND canal_ingreso<>'VERSION_CANDIDATA' AND actor_id=${actor.actorId}
         AND workspace_id=${actor.workspaceId} AND empresa_codigo=${actor.empresaCodigo}
         AND cliente_destino_id=${actor.clienteDestinoId}
         AND metadata->'regularizacionOp'->>'consumer'='REGULARIZACION_OP'
@@ -552,7 +553,7 @@ export class TmpRepository {
     await c`UPDATE documentos.carga_operaciones
       SET metadata=jsonb_set(metadata, '{ocrCandidate}', ${JSON.stringify(candidate)}::jsonb),
           actualizado_en=now()
-      WHERE id=${id} AND operacion_tipo='tmp'`;
+      WHERE id=${id} AND operacion_tipo='tmp' AND canal_ingreso<>'VERSION_CANDIDATA'`;
   }
 
   async ocrDone(c: Connection, id: number, tipoEsperado: string, resultado: unknown, identity?: { storageKey: string; attemptId: string; contextoCarga?: { areaOrigen: string; canalIngreso: string | null } }) {
@@ -566,7 +567,7 @@ export class TmpRepository {
     const updated = await c`UPDATE documentos.carga_operaciones
       SET metadata=jsonb_set(metadata, '{ocrCandidate}', ${JSON.stringify(candidate)}::jsonb),
           actualizado_en=now()
-      WHERE id=${id} AND operacion_tipo='tmp'
+      WHERE id=${id} AND operacion_tipo='tmp' AND canal_ingreso<>'VERSION_CANDIDATA'
         AND (metadata #>> '{integration,consumer}') IS DISTINCT FROM 'COMPRAS_TEMP_DOCUMENTAL'
       RETURNING id`;
     return updated.length === 1;

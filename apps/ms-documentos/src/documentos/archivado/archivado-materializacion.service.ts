@@ -1,3 +1,4 @@
+import { performanceEvent, performanceSpan, withinPerformance, accreditCausalTransaction, causalAEligible } from '../../common/performance/documental-performance';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { ConflictException, Injectable, ServiceUnavailableException } from '@nestjs/common';
@@ -13,11 +14,16 @@ const adapter=(tx:Tx):ArchivadoSql=>({query:async<T>(q:string,v:unknown[])=>awai
 /** reserve() exposes unsafe/release, not begin. Never returns an uncertain transaction to its owner. */
 export async function transaccionReservaDurable<T>(connection:Tx,work:()=>Promise<T>,retener:()=>void):Promise<T>{
  try{
+  const durable=performanceSpan('reservation.transaction',{resource:'B',pool:'database.sql'});
   const begin:any=await connection.unsafe('BEGIN',[]);
+  performanceEvent('reservation.begin.completed',{conceptualPoint:'T06',resource:'B',quality:'PARTIALLY_OBSERVABLE'});
   if(begin.command!=='BEGIN')throw new Error('ARCHIVADO_RESERVA_BEGIN_NO_ACREDITADO');
+  if(causalAEligible())await accreditCausalTransaction(connection,'B');
   const result=await work();
+  performanceEvent('reservation.commit.await.start',{resource:'B',quality:'COMPOSITE_INTERVAL'});
   const commit:any=await connection.unsafe('COMMIT',[]);
   if(commit.command!=='COMMIT')throw new Error('ARCHIVADO_RESERVA_COMMIT_NO_ACREDITADO');
+  performanceEvent('reservation.commit.completed',{conceptualPoint:'T09',resource:'B',quality:'PARTIALLY_OBSERVABLE'});durable();
   return result;
  }catch(error){
   try{const rollback:any=await connection.unsafe('ROLLBACK',[]);if(rollback.command!=='ROLLBACK')throw new Error('ARCHIVADO_RESERVA_ROLLBACK_NO_ACREDITADO');}
@@ -42,18 +48,23 @@ export class ArchivadoMaterializacionService {
  constructor(private readonly config:ConfigService,private readonly storage:R2CargaSeguraStorage){}
  async conSesion<T>(work:()=>Promise<T>):Promise<T>{
   if(this.retenidas.size)throw new ServiceUnavailableException('ARCHIVADO_CONEXION_RETENIDA_REQUIERE_REVISION');
-  if(this.session.getStore())return work();
+  if(this.session.getStore()){performanceEvent('connection.B.reused',{resource:'B',pool:'database.sql'});return work();}
+  const limiter=performanceSpan('materialization.limiter');
   // Acquire the independent reservation channel BEFORE any business row locks.
   // Bound concurrency prevents all pool slots being held by reservations waiting for business transactions.
   if(this.active>=2)await new Promise<void>(resolve=>this.waiting.push(resolve));else this.active++;
+  limiter();
   let connection:Awaited<ReturnType<typeof sql.reserve>>|undefined;
   try{
    if(this.retenidas.size)throw new ServiceUnavailableException('ARCHIVADO_CONEXION_RETENIDA_REQUIERE_REVISION');
-   connection=await sql.reserve();return await this.session.run(connection,work);
+   performanceEvent('connection.B.request',{conceptualPoint:'T02',resource:'B',pool:'database.sql'});
+   connection=await sql.reserve();
+   performanceEvent('connection.B.acquired',{conceptualPoint:'T03',resource:'B',pool:'database.sql',quality:'EXACTLY_OBSERVABLE'});
+   return await this.session.run(connection,()=>withinPerformance('materialization.session',work));
   }
   finally{
-   try{if(connection&&!this.retenidas.has(connection))connection.release();}
-   catch(error){if(connection)this.retenidas.add(connection);throw error;}
+   try{if(connection&&!this.retenidas.has(connection)){performanceEvent('connection.B.release.request',{resource:'B'});connection.release();performanceEvent('connection.B.returned',{resource:'B',conceptualPoint:'T11',outcome:'RELEASE_CONFIRMED',quality:'EXACTLY_OBSERVABLE'});}else if(connection)performanceEvent('connection.B.retained',{resource:'B',outcome:'RETAINED_UNCERTAIN'});}
+   catch(error){if(connection)this.retenidas.add(connection);performanceEvent('connection.B.release.failed',{resource:'B',outcome:'RELEASE_FAILED'});throw error;}
    finally{const next=this.waiting.shift();if(next)next();else this.active--;}
   }
  }
@@ -88,7 +99,7 @@ export class ArchivadoMaterializacionService {
       return rows.length===1;
     },()=>this.retenidas.add(session));
     if(!fresh)await this.storage.verifyExistingObject(input); // uncertain request: GET proof, never another COPY
-    else if((await this.storage.statObject({provider:'r2',bucket:f.storage_bucket,key:ruta})).exists)await this.storage.verifyExistingObject(input);
+    else if((await this.storage.statObject({provider:'r2',bucket:f.storage_bucket,key:ruta},{purpose:'SEMANTIC_DESTINATION',callsite:'materialization.master'})).exists)await this.storage.verifyExistingObject(input);
     else await this.storage.copyObject(input);
     await this.storage.verifyExistingObject(input);
     return work({f,n:{rutaRelativa:ruta,regla:clase},reserva,origen});
@@ -175,9 +186,50 @@ export class ArchivadoMaterializacionService {
   const contentType=f.documento_mime??f.metadata?.contentType;
   const ext=extensionArchivadoDesdeMime(contentType);
   if(ext==='SIN_REGLA'||!n.rutaRelativa.endsWith('.'+ext))throw new Error('ARCHIVADO_FORMATO_NO_COINCIDE');
-  const grupoFacturaId=await this.custodiaFacturaNm(tx,f,n.rutaRelativa,periodo,actor);
+  const custody=performanceSpan('materialization.invoice_custody');
+  const grupoFacturaId=await this.custodiaFacturaNm(tx,f,n.rutaRelativa,periodo,actor);custody();
+  // Preserve the ordinary caller's revalidation after acquiring its session.
+  if(!this.session.getStore())return this.conSesion(()=>this.ejecutar(tx,f,n,periodo,ordenPagoId,actor));
+  return this.materializarConfirmada(f,n,periodo,grupoFacturaId,ordenPagoId,async plan=>{
+   await this.aplicarPunteros(tx,f,n,plan.reserva,plan.origen);
+   await new ArchivadoRepository(adapter(tx)).confirmar(plan.reserva.reservaId,Number(f.id),Number(f.documento_id),Number(f.version));
+  });
+ }
+ /** Focal accepted-version preparation: short authorization transactions, then I/O,
+  * then caller-owned final transaction under the same physical exclusions. */
+ async conVersionAceptadaFocal<T>(f:any,n:{rutaRelativa:string;regla:string},periodo:{anio:number;mes:number},
+   actor:{actorId:number;workspaceId:number},revalidar:(tx:Tx)=>Promise<void>,
+   work:(plan:{f:any;n:{rutaRelativa:string;regla:string};reserva:ReservaArchivado;origen:{bucket:string;key:string}})=>Promise<T>):Promise<T>{
+  return this.conSesion(async()=>{
+   const session=this.session.getStore()!;
+   const grupo=await transaccionReservaDurable(session,async()=>{
+    await revalidar(session);
+    const native=await session.unsafe(`SELECT d.id,d.nm_contrato FROM documentos.documentos d
+      JOIN documentos.documentos_archivos a ON a.documento_id=d.id WHERE d.id=$1 AND a.id=$2`,[f.documento_id,f.id]);
+    if(native.length!==1||native[0].nm_contrato!==false||f.nm_contrato!==false)
+      throw new Error('NM_RECUPERACION_COORDINADOR_REQUERIDO');
+    return this.custodiaFacturaNm(session,f,n.rutaRelativa,periodo,actor);
+   },()=>this.retenidas.add(session));
+   return this.materializarConfirmada(f,n,periodo,grupo,undefined,work,async()=>{
+    await revalidar(session);
+    const current=await this.custodiaFacturaNm(session,f,n.rutaRelativa,periodo,actor);
+    if(current!==grupo)throw new Error('ARCHIVADO_VERSION_FOCAL_CONTEXTO_CAMBIO');
+   },true);
+  });
+ }
+ async aplicarVersionAceptadaFocal(tx:Tx,plan:{f:any;n:{rutaRelativa:string};reserva:ReservaArchivado;origen:{bucket:string;key:string}}):Promise<void>{
+  await this.aplicarPunteros(tx,plan.f,plan.n,plan.reserva,plan.origen);
+  await new ArchivadoRepository(adapter(tx)).confirmar(plan.reserva.reservaId,Number(plan.f.id),Number(plan.f.documento_id),Number(plan.f.version));
+ }
+ private async materializarConfirmada<T>(f:any,n:{rutaRelativa:string;regla:string},periodo:{anio:number;mes:number},
+   grupoFacturaId:number|undefined,ordenPagoId:number|undefined,
+   work:(plan:{f:any;n:{rutaRelativa:string;regla:string};reserva:ReservaArchivado;origen:{bucket:string;key:string}})=>Promise<T>,
+   revalidar?:()=>Promise<void>,estricta=false):Promise<T>{
+  const contentType=f.documento_mime??f.metadata?.contentType;
+  const ext=extensionArchivadoDesdeMime(contentType);
+  if(ext==='SIN_REGLA'||!n.rutaRelativa.endsWith('.'+ext))throw new Error('ARCHIVADO_FORMATO_NO_COINCIDE');
   const session=this.session.getStore();
-  if(!session)return this.conSesion(()=>this.ejecutar(tx,f,n,periodo,ordenPagoId,actor));
+  if(!session)return this.conSesion(()=>this.materializarConfirmada(f,n,periodo,grupoFacturaId,ordenPagoId,work,revalidar,estricta));
   const cuenta=this.config.get<string>('R2_ACCOUNT_ID')||this.config.get<string>('CLOUDFLARE_ACCOUNT_ID');
   if(!cuenta)throw new Error('ARCHIVADO_R2_CUENTA_NO_CONFIGURADA');
   const reservaId=identidad(['MATERIALIZACION_CONFIRMADA',cuenta,f.storage_bucket,Number(f.id),n.rutaRelativa]);
@@ -191,8 +243,14 @@ export class ArchivadoMaterializacionService {
    nasDestino:this.config.get<string>('R2_NAS_DESTINATION')||'SYNOLOGY_DEV',ruta:n.rutaRelativa,
    actorId:f.creado_por==null?null:Number(f.creado_por)};
   // No uncommitted document/file FK is introduced here; only the physical identity is reserved.
+  const reserveStage=performanceSpan('materialization.durable_reservation');
   await transaccionReservaDurable(session,async()=>{
-   if(grupoFacturaId&&f.origen_archivo==='upload_version_candidata'&&Number(f.version)>1){
+   await revalidar?.();
+   if(grupoFacturaId&&Number(f.version)>1&&(f.origen_archivo==='upload_version_candidata'
+      ||(estricta&&f.metadata?.versionado?.accion==='AGREGADO_COMO_VERSION'
+        &&Number(f.metadata.versionado.documentoIdDestino)===Number(f.documento_id)
+        &&Number(f.metadata.versionado.archivoId)===Number(f.id)
+        &&Number(f.metadata.versionado.version)===Number(f.version)))){
     // Continue only this pre-existing, unconfirmed materialization. Never reclassify it or change its owner.
     const residual=await session.unsafe(`SELECT a.reserva_id FROM documentos.archivados_documentales a
       JOIN bbti_nm.destinos_fisicos_documentales p ON p.id=a.reserva_id
@@ -211,22 +269,25 @@ export class ArchivadoMaterializacionService {
    }
    // Full replay equality (physical identity, bytes, actor, context, period, class) still applies.
    await new ArchivadoRepository(adapter(session)).reservar(reserva);
-  },()=>{this.retenidas.add(session)});
+  },()=>{this.retenidas.add(session)});reserveStage();
   const lock=session;
   {
    const keys=[origen.key,n.rutaRelativa].sort();
-   await conExclusionFisica(lock,cuenta,f.storage_bucket,keys[0],()=>
+   try{return await conExclusionFisica(lock,cuenta,f.storage_bucket,keys[0],()=>
     conExclusionFisica(lock,cuenta,f.storage_bucket,keys[1],async()=>{
      const input={provider:'r2' as const,bucket:f.storage_bucket,sourceKey:origen.key,destinationKey:n.rutaRelativa,
       hashSha256:f.hash_sha256,tamanoBytes:Number(f.bytes),operationIdentity:reservaId,contentType};
-     const existing=await this.storage.statObject({provider:'r2',bucket:f.storage_bucket,key:n.rutaRelativa});
+     const material=performanceSpan('materialization.semantic_copy',{reservationId:reservaId});
+     const existing=await this.storage.statObject({provider:'r2',bucket:f.storage_bucket,key:n.rutaRelativa},{purpose:'SEMANTIC_DESTINATION',callsite:'materialization.execute'});
      if(existing.exists)await this.storage.verifyExistingObject(input);
      else await this.storage.copyObject(input);
      // Re-read/verify even after PUT: a successful request alone is not content evidence.
-     await this.storage.verifyExistingObject(input);
-     await this.aplicarPunteros(tx,f,n,reserva,origen);
-     await new ArchivadoRepository(adapter(tx)).confirmar(reservaId,Number(f.id),Number(f.documento_id),Number(f.version));
-    }));
+     await this.storage.verifyExistingObject(input);material();
+     return work({f,n,reserva,origen});
+    },estricta),estricta);}catch(error){
+     if(estricta&&error instanceof Error&&error.message==='ARCHIVADO_EXCLUSION_LIBERACION_INCIERTA')this.retenidas.add(session);
+     throw error;
+    }
   }
  }
 }

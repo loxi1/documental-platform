@@ -203,4 +203,19 @@ describe('DocumentosGatewayController subir-version 42-B-03B', () => {
 
     expect(axiosMock.request).not.toHaveBeenCalled();
   });
+  it('forwards a durable recovery intention without a second file and preserves authorization',async()=>{
+    const append=jest.spyOn(FormData.prototype,'append');
+    await controller.subirVersionArchivo('Bearer test','attempt-2','777',{},
+      {operationId:'2ad0188b-de68-4e38-b8b2-311b35484dd6',recuperar:'true'});
+    expect(append).toHaveBeenCalledWith('operationId','2ad0188b-de68-4e38-b8b2-311b35484dd6');
+    expect(append.mock.calls.some(c=>c[0]==='file')).toBe(false);
+    expect(axiosMock.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('scopes opt-in pending projection with server-derived actor/workspace and leaves ordinary URL unchanged',async()=>{
+    await controller.findArchivosByDocumentoId('Bearer test','attempt-list','777','true');
+    expect(axiosMock.request.mock.calls[0][0]).toMatchObject({url:expect.stringContaining('/documentos/777/archivos?operacionesVersion=true'),
+      headers:expect.objectContaining({'x-workspace-id':'77','x-user-id':'user-42b','x-empresa-codigo':'BBTI'})});
+  });
+
 });

@@ -37,7 +37,7 @@ import {
   crearCargaSeguraIdempotencyKey,
   subirDocumentoCargaSegura,
 } from "@/services/carga-segura";
-import { agregarArchivoComoVersion, actualizarDocumentoManual, getDocumentoArchivos, subirArchivoVersion } from "@/services/documentos";
+import { agregarArchivoComoVersion, actualizarDocumentoManual, getDocumentoArchivos, subirArchivoVersion, getVersionCandidateOperations, recuperarArchivoVersion } from "@/services/documentos";
 import { getDocumentoArchivoPreviewUrl } from "@/services/documentos-preview";
 import { getDocumentosCandidatosGrupoFacturaV2, asociarDocumentoGrupoFacturaV2, getWorkspaceDocumentalV2 } from "@/services/documental-v2-workspace";
 import { getOcrResultado, getOcrResultados } from "@/services/ocr-resultados";
@@ -665,6 +665,38 @@ function DocumentoResumen({
       ["FACTURA", "GUIA_REMISION", "GUIA"].includes(tipoDocumentalActual),
   );
 
+  const candidateQueryClient = useQueryClient();
+  const candidateQuery = useQuery({
+    queryKey:["version-candidate-operations",String(documentoId)],
+    queryFn:()=>getVersionCandidateOperations(documentoId),
+    enabled:Boolean(puedeModificar && versionableEnAlmacen),
+    retry:false,
+  });
+  const [candidateNotice,setCandidateNotice] = useState("");
+  const [recoveredCandidate,setRecoveredCandidate] = useState<{documentId:string;fileId:string}|null>(null);
+  const recoveryMutation = useMutation({
+    mutationFn:(operationId:string)=>recuperarArchivoVersion(documentoId,operationId),
+    onSuccess:async(result)=>{
+      if (result.candidataConfirmada) {setRecoveredCandidate(null);setCandidateNotice("Esta candidata ya fue confirmada; consulta su historial.");}
+      else if(result.archivoId){setRecoveredCandidate({documentId:String(documentoId),fileId:String(result.archivoId)});setCandidateNotice("Candidata recuperada sin nueva carga. Confirma la versión sólo si corresponde.");}
+      await candidateQuery.refetch();
+    },
+    onError:(error:Error)=>setCandidateNotice(`No se recuperó la candidata. ${error.message}. No repitas cargas; conserva la operación.`),
+  });
+  const recoveredConfirmMutation = useMutation({
+    mutationFn:async()=>{
+      if(!recoveredCandidate || recoveredCandidate.documentId!==String(documentoId))throw new Error("El contexto cambió.");
+      const versions=await getDocumentoArchivos(documentoId);
+      const file=(versions.data??versions.archivos??[]).find(f=>String(f.id)===recoveredCandidate.fileId);
+      if(file?.versionado?.accion==="AGREGADO_COMO_VERSION")return;
+      await agregarArchivoComoVersion(documentoId,recoveredCandidate.fileId,{tipoVersion:"escaneado",observacion:"Confirmación explícita de candidata recuperada",marcarComoActual:true});
+    },
+    onSuccess:async()=>{setRecoveredCandidate(null);setCandidateNotice("Versión confirmada.");await Promise.all([candidateQuery.refetch(),versionesQuery.refetch(),
+      candidateQueryClient.invalidateQueries({queryKey:["expediente-documentos"]}),
+      candidateQueryClient.invalidateQueries({queryKey:["almacen-editor-workspace-v2"]})]);},
+    onError:(error:Error)=>{setRecoveredCandidate(null);setCandidateNotice(`Resultado de confirmación pendiente de conciliación: ${error.message}. Consulta el historial antes de repetir.`);},
+  });
+
   const versionesQuery = useQuery({
     queryKey: ["almacen-documento-versiones-contador", String(documentoId)],
     queryFn: () => getDocumentoArchivos(documentoId),
@@ -692,7 +724,18 @@ function DocumentoResumen({
   const abriendo = Boolean(archivoId && loadingArchivoId === archivoId);
 
   const acciones = (
-    <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+    <div className="mt-2 flex flex-wrap items-center justify-end gap-1 border-t pt-2">
+        {puedeModificar && (candidateQuery.data??[]).map(operation=>(
+          <Button key={operation.operationId} type="button" variant="outline" size="sm"
+            disabled={recoveryMutation.isPending || recoveredConfirmMutation.isPending}
+            onClick={()=>recoveryMutation.mutate(operation.operationId)}>
+            Recuperar carga candidata: {operation.nombre}
+          </Button>
+        ))}
+        {recoveredCandidate?.documentId===String(documentoId) && <Button type="button" size="sm"
+          disabled={recoveredConfirmMutation.isPending || recoveryMutation.isPending}
+          onClick={()=>recoveredConfirmMutation.mutate()}>Confirmar versión recuperada</Button>}
+        {candidateNotice && <p role="status" className="w-full text-xs text-muted-foreground">{candidateNotice}</p>}
         <Button
           type="button"
           variant="ghost"
@@ -2048,6 +2091,7 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
       );
 
       await Promise.all([
+        queryClient.invalidateQueries({queryKey:["version-candidate-operations",String(documentoId)]}),
         queryClient.invalidateQueries({
           queryKey: ["expediente-documentos", String(id)],
         }),
@@ -2072,6 +2116,7 @@ const principalGrupoSeleccionado = grupoFacturaSeleccionado
       // Una respuesta perdida no demuestra rollback:
       // reconciliar antes de permitir otro intento.
       await refrescarRecuperacionAlmacen(Number(id));
+      await queryClient.invalidateQueries({queryKey:["version-candidate-operations",String(documentoId)]});
 
       queryClient.invalidateQueries({
         queryKey: ["expediente-documentos", String(id)],

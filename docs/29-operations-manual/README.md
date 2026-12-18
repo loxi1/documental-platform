@@ -1187,3 +1187,14 @@ No fusionar expedientes ni anticipar autorizaciones. MSE3.4 dirige la recuperaci
 La consolidación intermedia de propuestas puede preparar conocimiento durante RECOVERY; no certifica la aceptación pendiente ni equivale al cierre documental final. Instalación de propuestas, publicación Git, sincronización documentalEC2, instalaciónR3, recepción/indexación y dictamen final se acreditan como operaciones separadas. No están ejecutadas por esta revisión.
 
 Cuando se autorice sincronización documentalEC2, delimitar commits con delta exclusivamente documental y fast-forward permitido; preservar configuración/overrides e identidad del runtime antes/después. Esa sincronización no reconstruye/publica imágenes, no pull/recreate ni reinicia servicios y no ejecuta SQL. Una anomalía se conserva y escala; no rollback automático de imágenes ni reconciliación de datos por sincronizar documentación.
+
+
+## PERFORMANCE — continuidad operativa previa a release — 18/12/2026
+
+Este bloque describe el incremento SOURCE, todavía sin publicación/despliegue nuevos, y complementa las instantáneas históricas sin borrarlas. Contrato rector: [PRE_RELEASE_CONTRACT_R1](../31-governance/RELEASE_MANIFEST.md#pre_release_contract_r1--performance--18122026); API: [candidatas y versionado](../16-api/versionado.md#performance--candidata-durable-y-recuperacion--18122026).
+
+La carga por subir-version exige operationId UUID estable antes de enviar contenido. Recuperar usa la misma identidad; no crear otra ante error o timeout. La candidata no equivale a una versión documental confirmada: agregar-version conserva esa autoridad. La proyección de operaciones exige contexto y permiso documentos.subir; no es una búsqueda global por hash ni un recuperador de objetos históricos sin identidad prePUT. Mantener actor/workspace/empresa/cliente/documento originales y revalidación del contexto.
+
+La instrumentación PERFORMANCE es DEV opt-in y queda inactiva en producción por sus guardas; no promover grants o wrappers privados. El recuperador focal validado permanece interno, sin nueva entrada pública. Archivo887 HOLD_PROTECTED y Case E HOLD_FAIL_CLOSED; no ejecutar recuperación, limpieza ni pruebas sobre ellos. Reutilizar G2/D24; no generar un MVP/LAB nuevo.
+
+La futura release es SOURCE main → Enterprise conservando adaptaciones → GHCR all4/4 linux/amd64 → EC2 autorizado. No hay migraciones nuevas. Preservar configuración NAS/R2, DELETE NUEVOS/CSV, APISPERU, NATS y OCR independiente. Salud, smoke, aceptación PO y custodia son resultados separados, todavía pendientes para esta release. La actualización R3 y entrega MSE3.0/MSE Actual/Bibliotecario se realizan tras hechos efectivos; el ZIP no acredita indexación. No ejecutar comandos históricos ni iniciar la fase siguiente sólo por leer este índice.

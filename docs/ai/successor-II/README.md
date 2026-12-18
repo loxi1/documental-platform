@@ -938,3 +938,14 @@ Leer [índice operativo](../../29-operations-manual/README.md), [runbook único]
 ## Continuidad vigente — complemento 02/12/2026
 
 SOURCE principal es el único repositorio ordinario de desarrollo; rama mediante git switch desde main actualizado y regreso validado a main. Enterprise es promoción, no desarrollo paralelo; RDS desde Enterprise local, nunca EC2. Worktrees/candidatos/LAB históricos no son rutina; excepciones solo con PO. Leer [procedimiento rector](../../18-runbooks/source-centralizado-procedimiento-2026-12-02.md) y manual00 R3 antes de usar recetas antiguas. Codex opcional; MSE3.1 no es dependencia permanente. No reabrir diferidos ni repetir etapas cerradas.
+
+
+## PERFORMANCE — relevo previo a release — 18/12/2026
+
+Continuar desde el incremento acumulado de feat/documental-performance-r1, base536784051b64b0dd2b36c5127d6111b8d86d88ad; no reconstruir implementaciones ni repetir G2 técnico/efectivo cerrado. [PRE_RELEASE_CONTRACT_R1](../../31-governance/RELEASE_MANIFEST.md#pre_release_contract_r1--performance--18122026) fija procedencia, 56 rutas iniciales, tres adiciones documentales justificadas, publicación integrada4/4, exclusiones Enterprise, smoke y cierre institucional. El commit efectivo de integración y su árbol se obtienen del recibo externo; publicación SOURCE/Enterprise/GHCR/EC2 siguen pendientes, sin SHA futuros inventados.
+
+Reutilizar la custodia PERFORMANCE implementation-dev-r1-20261216: implementación VERSION_CANDIDATA, E2-F, correcciones OBS y codex-final-effective-20261218T192946Z. D24 prueba CAS/exclusión y COMMIT→visibilidad→liberación→coordinador interceptado, no aceptación física NAS ni mejora de latencia. Los instrumentos antiguos T5 sin operationId requieren adaptación autorizada antes de crear nuevos fixtures, no adopción ni recuperación de históricos.
+
+Contrato operativo y API: [índice](../../29-operations-manual/README.md#performance--continuidad-operativa-previa-a-release--18122026) y [versionado](../../16-api/versionado.md#performance--candidata-durable-y-recuperacion--18122026). No reenviar una carga con otra identidad tras incertidumbre; no confundir candidata durable con versión confirmada. Recuperador focal privado sin entrada pública; instrumentación sólo DEV. Archivo887 HOLD_PROTECTED y Case E HOLD_FAIL_CLOSED permanecen protegidos. Preservar fixtures/evidencia y los dos stashes; no limpieza automática, SQL ni operaciones físicas por este relevo.
+
+Próximas fases dependen de sus autorizaciones: publicación SOURCE → Enterprise con historia/adaptaciones → GHCRall4/4 → EC2 → witness/smoke → aceptación PO → cierre documental incremental de ambos repositorios y sync EC2 docs-only → R3/Material_de_apoyo/legado/paquete → validación MSE Actual y entrega a MSE3.0/Bibliotecario. Exigir recibo de recepción/indexación, no inferir cierre por archivos instalados. No crear R4, otro LAB/worktree ni nuevo gate.

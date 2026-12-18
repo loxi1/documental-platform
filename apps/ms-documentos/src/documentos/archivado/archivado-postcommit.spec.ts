@@ -65,3 +65,162 @@ describe('Archivado: frontera commit y aislamiento',()=>{
   });
 
 });
+
+describe('Archivado: intenciones postcommit focales',()=>{
+  const focal={
+    actorId:5,workspaceId:10,
+    modalidadDespacho:'ARCHIVO_EXACTO' as const,
+    distribucionIds:['00000000-0000-4000-8000-000000000001']
+  };
+
+  it('conserva identidad y modalidad focal, deduplicando la misma intencion',async()=>{
+    const s=new ArchivadoPostcommit(),run=jest.fn();
+    s.conectar(run);
+    await s.ejecutar(async()=>{
+      s.registrar(9000,9001,focal);
+      s.registrar(9000,9001,focal);
+      expect(run).not.toHaveBeenCalled();
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith([9000],[9001],[
+      {documentoId:9000,archivoId:9001,...focal}
+    ]);
+  });
+
+  it.each([true,false])('rechaza mezcla entre archivos antes del commit: %s',async exactaPrimero=>{
+    const s=new ArchivadoPostcommit(),run=jest.fn(),commit=jest.fn();
+    const ordinaria={actorId:5,workspaceId:10};
+    s.conectar(run);
+    await expect(s.ejecutar(async()=>{
+      s.registrar(9000,9001,exactaPrimero?focal:ordinaria);
+      s.registrar(9000,9002,exactaPrimero?ordinaria:focal);
+      commit();
+    })).rejects.toThrow('ARCHIVADO_POSTCOMMIT_INTENCION_INCOMPATIBLE');
+    expect(commit).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each([true,false])('rechaza mezcla focal y ordinaria sin actor: %s',async exactaPrimero=>{
+    const s=new ArchivadoPostcommit(),run=jest.fn(),commit=jest.fn();
+    s.conectar(run);
+    await expect(s.ejecutar(async()=>{
+      s.registrar(9000,9001,exactaPrimero?focal:undefined);
+      s.registrar(9000,9002,exactaPrimero?undefined:focal);
+      commit();
+    })).rejects.toThrow('ARCHIVADO_POSTCOMMIT_INTENCION_INCOMPATIBLE');
+    expect(commit).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each([true,false])('rechaza modalidades incompatibles del mismo archivo: %s',async exactaPrimero=>{
+    const s=new ArchivadoPostcommit(),run=jest.fn();
+    const ordinaria={actorId:5,workspaceId:10};
+    s.conectar(run);
+    await expect(s.ejecutar(async()=>{
+      s.registrar(9000,9001,exactaPrimero?focal:ordinaria);
+      s.registrar(9000,9001,exactaPrimero?ordinaria:focal);
+    })).rejects.toThrow('ARCHIVADO_POSTCOMMIT_INTENCION_INCOMPATIBLE');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('rechaza sustitucion del actor efectivo focal',async()=>{
+    const s=new ArchivadoPostcommit(),run=jest.fn();
+    s.conectar(run);
+    await expect(s.ejecutar(async()=>{
+      s.registrar(9000,9001,focal);
+      s.registrar(9000,9001,{...focal,actorId:6});
+    })).rejects.toThrow('ARCHIVADO_POSTCOMMIT_INTENCION_INCOMPATIBLE');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('rechaza intencion focal sin workspace acreditable',async()=>{
+    const s=new ArchivadoPostcommit(),run=jest.fn();
+    s.conectar(run);
+    await expect(s.ejecutar(async()=>{
+      s.registrar(9000,9001,{...focal,workspaceId:undefined});
+    })).rejects.toThrow('ARCHIVADO_POSTCOMMIT_FOCAL_INVALIDO');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('rechaza sobrescritura de una intencion focal sin actor',async()=>{
+    const s=new ArchivadoPostcommit(),run=jest.fn();
+    s.conectar(run);
+    await expect(s.ejecutar(async()=>{
+      s.registrar(9000,9001,focal);
+      s.registrar(9000,9001);
+    })).rejects.toThrow('ARCHIVADO_POSTCOMMIT_INTENCION_INCOMPATIBLE');
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('Archivado: transporte de distribuciones durables',()=>{
+  const p5a='00000000-0000-4000-8000-000000000001';
+  const p5b='00000000-0000-4000-8000-000000000002';
+  const focal={
+    actorId:5,workspaceId:10,
+    modalidadDespacho:'ARCHIVO_EXACTO' as const,
+    distribucionIds:['00000000-0000-4000-8000-000000000001']
+  };
+
+  it('conserva y deduplica las obligaciones persistidas de una misma identidad',async()=>{
+    const s=new ArchivadoPostcommit(),run=jest.fn();
+    s.conectar(run);
+    await s.ejecutar(async()=>{
+      s.registrar(9000,9001,{...focal,distribucionIds:[p5a,p5a]});
+      s.registrar(9000,9001,{...focal,distribucionIds:[p5a,p5b]});
+      expect(run).not.toHaveBeenCalled();
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith([9000],[9001],[
+      {documentoId:9000,archivoId:9001,...focal,distribucionIds:[p5a,p5b]}
+    ]);
+  });
+
+  it.each([undefined,[]])('rechaza primera intencion sin obligaciones: %j',async ids=>{
+    const s=new ArchivadoPostcommit(),run=jest.fn(),commit=jest.fn();
+    s.conectar(run);
+    await expect(s.ejecutar(async()=>{
+      s.registrar(9000,9001,{...focal,distribucionIds:ids});
+      commit();
+    })).rejects.toThrow('ARCHIVADO_POSTCOMMIT_OBLIGACIONES_REQUERIDAS');
+    expect(commit).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('conserva obligaciones ante reinscripcion sin nuevos identificadores',async()=>{
+    const s=new ArchivadoPostcommit(),run=jest.fn();
+    s.conectar(run);
+    await s.ejecutar(async()=>{
+      s.registrar(9000,9001,{...focal,distribucionIds:[p5a,p5b]});
+      s.registrar(9000,9001,{...focal,distribucionIds:undefined});
+      s.registrar(9000,9001,{...focal,distribucionIds:[]});
+      expect(run).not.toHaveBeenCalled();
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith([9000],[9001],[
+      {documentoId:9000,archivoId:9001,...focal,distribucionIds:[p5a,p5b]}
+    ]);
+  });
+
+  it('rechaza identificadores de distribucion invalidos',async()=>{
+    const s=new ArchivadoPostcommit(),run=jest.fn();
+    s.conectar(run);
+    await expect(s.ejecutar(async()=>{
+      s.registrar(9000,9001,{...focal,distribucionIds:['invalid']});
+    })).rejects.toThrow('ARCHIVADO_POSTCOMMIT_DISTRIBUCION_INVALIDA');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('no comparte el arreglo mutable de obligaciones con el consumidor',async()=>{
+    const s=new ArchivadoPostcommit(),run=jest.fn();
+    const ids=[p5a];
+    s.conectar(run);
+    await s.ejecutar(async()=>{
+      s.registrar(9000,9001,{...focal,distribucionIds:ids});
+      ids.push(p5b);
+    });
+    expect(run).toHaveBeenCalledWith([9000],[9001],[
+      {documentoId:9000,archivoId:9001,...focal,distribucionIds:[p5a]}
+    ]);
+  });
+});

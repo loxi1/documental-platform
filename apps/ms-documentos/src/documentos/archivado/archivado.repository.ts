@@ -1,4 +1,13 @@
+import { performanceSpan, performanceEvent } from '../../common/performance/documental-performance';
 import { randomUUID } from 'node:crypto';
+
+
+/** Diagnostic envelope only: await the existing executor result once; never intercept a lazy query. */
+async function planningQuery<T>(name:string,work:()=>Promise<T[]>,documentId?:number,groupId?:number,fileId?:number):Promise<T[]>{
+  const detail={documentId,groupId,fileId};const end=performanceSpan(name,detail);
+  try{const rows=await work();performanceEvent(name+'.result',{...detail,value:rows.length,metric:'result_count',quality:name==='distribution.plan.create'?'MUTATIONS_NOT_OBSERVABLE':'EXISTING_RESULT'});end();return rows;}
+  catch(error){end('ERROR');throw error;}
+}
 
 export interface ArchivadoSql {
   query<T>(text: string, params: unknown[]): Promise<T[]>;
@@ -32,6 +41,19 @@ export type DistribucionNmRow={id:string;archivo_id:number;documento_id:number;v
   operacion:DistribucionNmOperacion|null;intento_abierto:boolean;intento_id:string|null;intento_generacion:string|null;
   intento_operacion:string|null;staging_relativa:string|null;nas_estado:string;deseada:boolean;justificaciones:unknown[];respuesta:unknown};
 const TABLE = 'documentos.archivados_documentales';
+
+const DISTRIBUCION_CONTEXT_FROM = `FROM bbti_nm.distribuciones_documentales d
+      JOIN documentos.grupos_factura g ON g.id=d.grupo_factura_id
+      JOIN documentos.archivados_documentales a ON a.reserva_id=d.origen_archivado_uuid
+      CROSS JOIN LATERAL(SELECT bbti_nm.nm_actor_contexto($2::integer,$3::integer,g.documento_operativo_principal_id) AS c) auth
+      `;
+const DISTRIBUCION_CONTEXT_WHERE = `d.id=$1::uuid AND auth.c IS NOT NULL AND g.estado<>'anulado'
+        AND d.empresa_codigo=auth.c->>'empresa' AND d.cliente_destino_id=(auth.c->>'clienteId')::integer
+        AND d.expediente_id=(auth.c->>'expedienteId')::bigint
+        AND a.archivo_id=d.archivo_id AND a.documento_id=d.documento_id AND a.version=d.version
+        AND a.sha256=d.sha256 AND a.tamano_bytes=d.tamano_bytes AND a.nas_destino=d.nas_destino
+        AND a.confirmado_en IS NOT NULL`;
+
 export class ArchivadoRepository {
   constructor(private readonly db: ArchivadoSql) {}
 
@@ -91,9 +113,17 @@ export class ArchivadoRepository {
   }
 
   /** Durable planning in the business commit. No physical I/O; no historical adoption. */
-  async planificarDocumentoNm(documentoId:number,actorId:number,workspaceId?:number,archivoVersionId?:number):Promise<string[]>{
+  async planificarDocumentoNm(documentoId:number,actorId:number,workspaceId?:number,archivoVersionId?:number,
+    modalidad:'ORDINARIA'|'RECONCILIAR_FALTANTES'='ORDINARIA'):Promise<string[]>{
+    if(modalidad==='RECONCILIAR_FALTANTES'&&(
+      !Number.isSafeInteger(documentoId)||documentoId<=0
+      ||typeof archivoVersionId!=='number'||!Number.isSafeInteger(archivoVersionId)||archivoVersionId<=0
+      ||typeof workspaceId!=='number'||!Number.isSafeInteger(workspaceId)||workspaceId<=0))
+      throw new Error('NM_PLAN_RECONCILIACION_CONTEXTO_INVALIDO');
     if(!Number.isSafeInteger(actorId)||actorId<=0)throw new Error('NM_PLAN_ACTOR_REQUERIDO');
-    const grupos=await this.db.query<{id:string;workspace:number}>(`SELECT g.id,min(w.id)::integer AS workspace
+    const stage=performanceSpan('distribution.plan_document',{documentId:documentoId});
+    try {
+    const grupos=await planningQuery('distribution.plan.groups',()=>this.db.query<{id:string;workspace:number}>(`SELECT g.id,min(w.id)::integer AS workspace
       FROM documentos.grupos_factura g JOIN documentos.documentos_operativos_principales p ON p.id=g.documento_operativo_principal_id
       JOIN documentos.contenedores_operativos co ON co.id=p.contenedor_operativo_id
       JOIN documentos.documentos factura ON factura.id=g.factura_documento_id AND factura.estado='confirmado' AND factura.tipo_documental='FACTURA'
@@ -104,23 +134,29 @@ export class ArchivadoRepository {
         AND bbti_nm.nm_fase_efectiva(g.origen_obligacion,g.nm_fase,g.factura_documento_id)='CON_FACTURA'
         AND jsonb_array_length(bbti_nm.nm_justificaciones(g.id,$1::integer,extract(year FROM factura.fecha_emision)::integer,extract(month FROM factura.fecha_emision)::integer))>0
         AND EXISTS(SELECT 1 FROM documentos.archivados_documentales a WHERE a.documento_id=$1 AND a.nm_contrato AND a.confirmado_en IS NOT NULL)
-      GROUP BY g.id ORDER BY g.id`,[documentoId,actorId,workspaceId??null]);
+      GROUP BY g.id ORDER BY g.id`,[documentoId,actorId,workspaceId??null]),documentoId);
     const ids:string[]=[];for(const g of grupos)ids.push(...await (archivoVersionId===undefined
       ?this.planificarGrupoNm(Number(g.id),actorId,g.workspace)
-      :this.planificarGrupoNm(Number(g.id),actorId,g.workspace,archivoVersionId)));return ids;
+      :modalidad==='RECONCILIAR_FALTANTES'
+        ?this.planificarGrupoNm(Number(g.id),actorId,g.workspace,archivoVersionId,modalidad)
+        :this.planificarGrupoNm(Number(g.id),actorId,g.workspace,archivoVersionId)));stage();return ids;
+    }catch(error){stage('ERROR');throw error;}
   }
 
   /** Caller owns a short transaction. Route/period/identity come exclusively from SQL/domain. */
-  async planificarGrupoNm(grupoId:number,actorId:number,workspaceId:number,archivoVersionId?:number):Promise<string[]>{
+  async planificarGrupoNm(grupoId:number,actorId:number,workspaceId:number,archivoVersionId?:number,
+    modalidad:'ORDINARIA'|'RECONCILIAR_FALTANTES'='ORDINARIA'):Promise<string[]>{
+    if(modalidad==='RECONCILIAR_FALTANTES'&&archivoVersionId===undefined)
+      throw new Error('NM_PLAN_RECONCILIACION_ARCHIVO_REQUERIDO');
     if(archivoVersionId!==undefined&&(!Number.isSafeInteger(archivoVersionId)||archivoVersionId<=0))throw new Error('NM_PLAN_ARCHIVO_INVALIDO');
     if(![grupoId,actorId,workspaceId].every(v=>Number.isSafeInteger(v)&&v>0))throw new Error('NM_PLAN_CONTEXTO_INVALIDO');
-    const grupos=await this.db.query<any>(`SELECT g.id,g.documento_operativo_principal_id,
+    const grupos=await planningQuery('distribution.plan.group_context',()=>this.db.query<any>(`SELECT g.id,g.documento_operativo_principal_id,
       bbti_nm.nm_actor_contexto($2::integer,$3::integer,g.documento_operativo_principal_id) AS contexto
       FROM documentos.grupos_factura g WHERE g.id=$1::bigint AND g.estado<>'anulado'
         AND bbti_nm.nm_fase_efectiva(g.origen_obligacion,g.nm_fase,g.factura_documento_id)='CON_FACTURA'
-      FOR UPDATE NOWAIT`,[grupoId,actorId,workspaceId]);
+      FOR UPDATE NOWAIT`,[grupoId,actorId,workspaceId]),undefined,grupoId);
     if(grupos.length!==1)throw new Error('NM_PLAN_GRUPO_NO_ELEGIBLE');
-    const sources=await this.db.query<any>(`SELECT a.*,extract(year FROM factura.fecha_emision)::integer AS anio,
+    const sources=await planningQuery('distribution.plan.sources',()=>this.db.query<any>(`SELECT a.*,extract(year FROM factura.fecha_emision)::integer AS anio,
       extract(month FROM factura.fecha_emision)::integer AS mes,
       bbti_nm.nm_ruta_contable(a.documento_id,$1::bigint,a.version,substring(a.ruta_relativa FROM '[.](pdf|png|jpg)$')) AS ruta
       FROM documentos.grupos_factura g JOIN documentos.documentos factura ON factura.id=g.factura_documento_id
@@ -139,11 +175,14 @@ export class ArchivadoRepository {
           AND a.ruta_relativa=bbti_nm.nm_ruta_contable(d.id,g.id,a.version,substring(a.ruta_relativa FROM '[.](pdf|png|jpg)$'))
           AND EXISTS(SELECT 1 FROM documentos.documentos_archivos f WHERE f.id=a.archivo_id
             AND f.documento_id=d.id AND f.version=a.version AND f.hash_sha256=a.sha256
-            AND f.storage_bucket=a.r2_bucket AND f.storage_key=a.r2_key
+            ${modalidad==='RECONCILIAR_FALTANTES'?`AND f.metadata#>>'{versionado,accion}'='AGREGADO_COMO_VERSION'
+            AND f.metadata#>>'{versionado,documentoIdDestino}'=a.documento_id::text
+            AND f.metadata#>>'{versionado,archivoId}'=a.archivo_id::text
+            AND f.metadata#>>'{versionado,version}'=a.version::text`:`AND f.storage_bucket=a.r2_bucket AND f.storage_key=a.r2_key
             AND f.origen_archivo='upload_version_candidata'
             AND f.metadata#>>'{versionado,accion}'='AGREGADO_COMO_VERSION'
             AND f.metadata#>>'{archivadoReserva,reservaId}'=a.reserva_id::text
-            AND f.metadata->'archivadoOrigenTecnico'=a.contexto->'origenMaterializacion')
+            AND f.metadata->'archivadoOrigenTecnico'=a.contexto->'origenMaterializacion'`})
           AND EXISTS(SELECT 1 FROM bbti_nm.destinos_fisicos_documentales owner
             WHERE owner.id=a.reserva_id AND owner.propietario_tipo='ARCHIVADO'
               AND owner.archivado_propietario=a.reserva_id AND owner.nas_destino=a.nas_destino
@@ -158,44 +197,160 @@ export class ArchivadoRepository {
         AND d.tipo_documental IN ('OC','OS','GUIA_REMISION','NOTA_INGRESO','FACTURA','TRANSFERENCIA','PAGO_TRANSFERENCIA','DETRACCION','PAGO_DETRACCION')
         AND jsonb_array_length(bbti_nm.nm_justificaciones(g.id,d.id,
           extract(year FROM factura.fecha_emision)::integer,extract(month FROM factura.fecha_emision)::integer))>0
-      ORDER BY a.documento_id,a.version,a.id`,[grupoId,grupos[0].contexto.empresa,grupos[0].contexto.clienteId,grupos[0].contexto.expedienteId]);
+      ORDER BY a.documento_id,a.version,a.id`,[grupoId,grupos[0].contexto.empresa,grupos[0].contexto.clienteId,grupos[0].contexto.expedienteId]),undefined,grupoId);
     if(archivoVersionId!==undefined&&!sources.some(a=>Number(a.archivo_id)===archivoVersionId))throw new Error('NM_PLAN_VERSION_SIN_CUSTODIA');
+    const selectedCount=sources.filter(a=>archivoVersionId===undefined||Number(a.archivo_id)===archivoVersionId).length;
+    performanceEvent('distribution.plan.sources.selection',{groupId:grupoId,value:selectedCount,metric:'selected_count'});
+    performanceEvent('distribution.plan.sources.selection',{groupId:grupoId,value:sources.length-selectedCount,metric:'discarded_count'});
     const ids:string[]=[];
     for(const a of sources){
       // Version confirmation owes this exact file in every linked invoice period.
       // Do not replay the group's other historical custodians inside its commit.
       if(archivoVersionId!==undefined&&Number(a.archivo_id)!==archivoVersionId)continue;
-      const existing=await this.db.query<{id:string}>(`SELECT id FROM bbti_nm.distribuciones_documentales
+      const existing=await planningQuery('distribution.plan.existing',()=>this.db.query<{id:string}>(`SELECT id FROM bbti_nm.distribuciones_documentales
         WHERE grupo_factura_id=$1::bigint AND archivo_id=$2::integer AND periodo_anio=$3::integer
-          AND periodo_mes=$4::integer AND nas_destino=$5`,[grupoId,a.archivo_id,a.anio,a.mes,a.nas_destino]);
+          AND periodo_mes=$4::integer AND nas_destino=$5`,[grupoId,a.archivo_id,a.anio,a.mes,a.nas_destino]),a.documento_id,grupoId,Number(a.archivo_id));
       const id=existing[0]?.id??randomUUID();
       const payload={id,archivo_id:a.archivo_id,documento_id:a.documento_id,version:a.version,grupo_factura_id:grupoId,
         empresa_codigo:a.empresa_codigo,cliente_destino_id:a.cliente_destino_id,expediente_id:a.expediente_id,
         periodo_anio:a.anio,periodo_mes:a.mes,modalidad:a.nm_clase==='CUSTODIA_CONTABLE'?'DIRECTA':'COPIA',
         origen:{tipo:'P3',reservaId:a.reserva_id},origen_archivado_uuid:a.reserva_id,nas_destino:a.nas_destino,
         ruta_relativa:a.ruta,sha256:a.sha256,tamano_bytes:a.tamano_bytes};
-      await this.db.query(`SELECT bbti_nm.nm_crear_distribucion($1::jsonb,$2::bigint)`,[JSON.stringify(payload),actorId]);ids.push(id);
+      if(modalidad==='RECONCILIAR_FALTANTES'&&existing.length){
+        if(existing.length!==1)
+          throw new Error('NM_PLAN_RECONCILIACION_IDENTIDAD_INCOMPATIBLE');
+
+        // Existing obligations are not rewritten or reactivated.
+        // Compare the same immutable identity used by the institutional writer.
+        const acreditadas=await this.db.query<{id:string}>(`
+          SELECT d.id
+          FROM bbti_nm.distribuciones_documentales d
+          CROSS JOIN LATERAL jsonb_populate_record(
+            NULL::bbti_nm.distribuciones_documentales,$1::text::jsonb
+          ) x
+          WHERE d.id=x.id
+            AND ROW(
+              d.archivo_id,d.documento_id,d.version,d.grupo_factura_id,
+              d.empresa_codigo,d.cliente_destino_id,d.expediente_id,
+              d.periodo_anio,d.periodo_mes,d.modalidad,d.origen,
+              d.origen_archivado_uuid,d.nas_destino,d.ruta_relativa,
+              d.sha256,d.tamano_bytes
+            ) IS NOT DISTINCT FROM ROW(
+              x.archivo_id,x.documento_id,x.version,x.grupo_factura_id,
+              x.empresa_codigo,x.cliente_destino_id,x.expediente_id,
+              x.periodo_anio,x.periodo_mes,x.modalidad,x.origen,
+              x.origen_archivado_uuid,x.nas_destino,x.ruta_relativa,
+              x.sha256,x.tamano_bytes
+            )`,[JSON.stringify(payload)]);
+        if(acreditadas.length!==1||acreditadas[0].id!==id)
+          throw new Error('NM_PLAN_RECONCILIACION_IDENTIDAD_INCOMPATIBLE');
+        ids.push(id);
+        continue;
+      }
+      await planningQuery('distribution.plan.create',()=>this.db.query(`SELECT bbti_nm.nm_crear_distribucion($1::text::jsonb,$2::bigint)`,[JSON.stringify(payload),actorId]),a.documento_id,grupoId,Number(a.archivo_id));ids.push(id);
     }
     return ids;
   }
 
   /** The caller supplies only identity/context; all physical coordinates come from durable SQL. */
-  async leerDistribucionAutorizada(id:string,actorId:number,workspaceId:number):Promise<{distribucion:DistribucionNmRow;origen:ArchivadoRow}> {
+  async leerDistribucionAutorizada(id:string,actorId:number,workspaceId:number):Promise<{distribucion:DistribucionNmRow & {trabajo_estado:string};origen:ArchivadoRow & {expediente_id:string|number|null}}> {
     this.validarLeaseNm({id,token:id,generacion:'0',actorId});
     if(!Number.isSafeInteger(workspaceId)||workspaceId<=0)throw new Error('NM_WORKSPACE_DISTRIBUCION_INVALIDO');
-    const rows=await this.db.query<{distribucion:DistribucionNmRow;origen:ArchivadoRow}>(`
+    const rows=await this.db.query<{distribucion:DistribucionNmRow & {trabajo_estado:string};origen:ArchivadoRow & {expediente_id:string|number|null}}>(`
       SELECT to_jsonb(d) AS distribucion,to_jsonb(a) AS origen
-      FROM bbti_nm.distribuciones_documentales d
-      JOIN documentos.grupos_factura g ON g.id=d.grupo_factura_id
-      JOIN documentos.archivados_documentales a ON a.reserva_id=d.origen_archivado_uuid
-      CROSS JOIN LATERAL(SELECT bbti_nm.nm_actor_contexto($2::integer,$3::integer,g.documento_operativo_principal_id) AS c) auth
-      WHERE d.id=$1::uuid AND auth.c IS NOT NULL AND g.estado<>'anulado'
-        AND d.empresa_codigo=auth.c->>'empresa' AND d.cliente_destino_id=(auth.c->>'clienteId')::integer
-        AND d.expediente_id=(auth.c->>'expedienteId')::bigint
-        AND a.archivo_id=d.archivo_id AND a.documento_id=d.documento_id AND a.version=d.version
-        AND a.sha256=d.sha256 AND a.tamano_bytes=d.tamano_bytes AND a.nas_destino=d.nas_destino
-        AND a.confirmado_en IS NOT NULL`,[id,actorId,workspaceId]);
+      ${DISTRIBUCION_CONTEXT_FROM}WHERE ${DISTRIBUCION_CONTEXT_WHERE}`,[id,actorId,workspaceId]);
     if(rows.length!==1)throw new Error('NM_DISTRIBUCION_CONTEXTO_NO_ACREDITADO');return rows[0];
+  }
+
+  /**
+   * Durable discovery only: these UUIDs are not an authorization
+   * to dispatch. Each obligation must pass the focal contextual
+   * reader before any physical operation.
+   */
+  async descubrirDistribucionesFocales(
+    documentoId:number,archivoId:number,version:number,
+    empresa:string,clienteId:number,expedienteId:number
+  ):Promise<string[]>{
+    if(![documentoId,archivoId,version,clienteId,expedienteId]
+      .every(v=>Number.isSafeInteger(v)&&v>0)
+      ||typeof empresa!=='string'||!empresa.trim())
+      throw new Error('NM_DESCUBRIMIENTO_FOCAL_CONTEXTO_INVALIDO');
+
+    const rows=await this.db.query<{
+      id:string;
+      identidad_acreditada:boolean;
+    }>(`
+      SELECT d.id,
+        (
+          d.documento_id=$1::integer
+          AND d.version=$3::integer
+          AND d.empresa_codigo=$4::text
+          AND d.cliente_destino_id=$5::integer
+          AND d.expediente_id=$6::bigint
+        ) IS TRUE AS identidad_acreditada
+      FROM bbti_nm.distribuciones_documentales d
+      WHERE d.archivo_id=$2::integer
+      ORDER BY d.id`,
+      [documentoId,archivoId,version,empresa,clienteId,expedienteId]);
+
+    if(rows.some(r=>r.identidad_acreditada!==true
+      ||typeof r.id!=='string'
+      ||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r.id)))
+      throw new Error('NM_DESCUBRIMIENTO_FOCAL_IDENTIDAD_INCOMPATIBLE');
+
+    return [...new Set(rows.map(r=>r.id.toLowerCase()))];
+  }
+
+  /** Exact focal authorization; no claim, planning or physical I/O. */
+  async leerDistribucionFocalAutorizada(
+    id:string,actorId:number,workspaceId:number,
+    documentoId:number,archivoId:number
+  ){
+    if(![documentoId,archivoId].every(v=>Number.isSafeInteger(v)&&v>0))
+      throw new Error('NM_DISTRIBUCION_FOCAL_IDENTIDAD_INVALIDA');
+
+    this.validarLeaseNm({id,token:id,generacion:'0',actorId});
+    if(!Number.isSafeInteger(workspaceId)||workspaceId<=0)
+      throw new Error('NM_WORKSPACE_DISTRIBUCION_INVALIDO');
+
+    const rows = await this.db.query<{
+      distribucion: DistribucionNmRow & {trabajo_estado:string};
+      origen: ArchivadoRow & {expediente_id:string|number|null};
+    }>(`
+      SELECT to_jsonb(d) AS distribucion,to_jsonb(a) AS origen
+      ${DISTRIBUCION_CONTEXT_FROM}
+      JOIN documentos.documentos_archivos f
+        ON f.id=a.archivo_id AND f.documento_id=a.documento_id AND f.version=a.version
+      JOIN documentos.documentos doc ON doc.id=a.documento_id
+      JOIN bbti_nm.destinos_fisicos_documentales po
+        ON po.id=a.reserva_id AND po.propietario_tipo='ARCHIVADO'
+        AND po.archivado_propietario=a.reserva_id
+        AND po.distribucion_propietario IS NULL
+        AND po.nas_destino=a.nas_destino AND po.ruta_original=a.ruta_relativa
+        AND po.sha256=a.sha256 AND po.tamano_bytes=a.tamano_bytes
+      JOIN bbti_nm.destinos_fisicos_documentales pd
+        ON pd.id=d.destino_id AND pd.nas_destino=d.nas_destino
+        AND pd.ruta_original=d.ruta_relativa
+        AND pd.sha256=d.sha256 AND pd.tamano_bytes=d.tamano_bytes
+      WHERE ${DISTRIBUCION_CONTEXT_WHERE}
+        AND d.documento_id=$4::integer AND d.archivo_id=$5::integer
+        AND a.empresa_codigo=d.empresa_codigo
+        AND a.cliente_destino_id=d.cliente_destino_id
+        AND a.expediente_id=d.expediente_id
+        AND doc.estado='confirmado' AND doc.cliente_abreviatura=a.empresa_codigo
+        AND f.empresa_codigo=a.empresa_codigo
+        AND f.cliente_destino_id=a.cliente_destino_id
+        AND f.expediente_id=a.expediente_id AND f.hash_sha256=a.sha256
+        AND (
+          (d.modalidad='DIRECTA' AND d.destino_id=a.reserva_id AND pd.id=po.id)
+          OR
+          (d.modalidad='COPIA' AND pd.id=d.id AND pd.id<>po.id
+            AND pd.propietario_tipo='DISTRIBUCION'
+            AND pd.distribucion_propietario=d.id
+            AND pd.archivado_propietario IS NULL)
+        )`, [id,actorId,workspaceId,documentoId,archivoId]);
+    if(rows.length!==1)throw new Error('NM_DISTRIBUCION_FOCAL_PROPIEDAD_NO_ACREDITADA');
+    return rows[0];
   }
 
   /** Called only after the executor has stopped all I/O and independently reread NAS. */

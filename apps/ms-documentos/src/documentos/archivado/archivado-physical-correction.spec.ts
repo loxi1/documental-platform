@@ -38,7 +38,9 @@ describe('Confirmación Guía/NI efectiva → reserva independiente → material
   let durableCommitted=false;
   const connection:any={unsafe:jest.fn(async(q:string)=>{
    if(['BEGIN','COMMIT','ROLLBACK'].includes(q)){events.push('DURABLE_'+q);if(q==='COMMIT')durableCommitted=true;return Object.assign([],{command:q});}
-   if(q.startsWith('SELECT pg_'))return[{locked:true}];return [{id:10}];
+   if(q.includes('pg_try_advisory_lock'))return[{locked:true}];
+   if(q.includes('pg_advisory_unlock'))return[{pg_advisory_unlock:true}];
+   return [{id:10}];
   }),release:jest.fn()};(sql.reserve as jest.Mock).mockResolvedValue(connection);
   const config:any={get:(k:string)=>({R2_NAS_ARCHIVE_ENABLED:'true',R2_ACCOUNT_ID:'dev'} as any)[k]};
   const storage:any={statObject:async()=>({exists:false}),copyObject:jest.fn(async()=>{expect(durableCommitted).toBe(true);events.push('COPY');if(fail)throw new Error('SIM_IO')}),verifyExistingObject:async()=>{}};
@@ -47,6 +49,11 @@ describe('Confirmación Guía/NI efectiva → reserva independiente → material
    hash_sha256:'a'.repeat(64),bytes:10,storage_bucket:'dev',storage_key:'documentos/2026/03/BBTEC/900__scan.pdf',
    metadata:{archivadoNuevo:true},documento_mime:'application/pdf',tipo_documental:tipo,numero:tipo==='GUIA_REMISION'?'0030634':'0000003257',serie:'TG01',ruc_emisor:'20508179031'};
   const tx:any={unsafe:jest.fn(async(q:string)=>{
+   // Ordinary legacy Guía/NI: native identity must be explicit.
+   if(q.includes('SELECT d.id,d.nm_contrato')
+     &&q.includes('JOIN documentos.documentos_archivos a')
+     &&q.includes('WHERE d.id=$1 AND a.id=$2'))
+     return [{id:f.documento_id,nm_contrato:false}];
    if(q.startsWith('SELECT f.*'))return[f];
    if(q.includes('SELECT id FROM documentos.archivados_documentales'))return[];
    if(q.startsWith('SELECT DISTINCT'))return[{principal_id:184,tipo_documental:'OC',numero:'002968',grupo_id:161,factura_documento_id:570,fecha_factura:'2026-03-12'}];
