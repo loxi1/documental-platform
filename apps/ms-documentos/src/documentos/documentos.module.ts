@@ -1,3 +1,5 @@
+import { OcrSourceService } from './ocr-source/ocr-source.service';
+import { OcrSourceResolver } from './ocr-source/ocr-source.resolver';
 import { ArchivadoCoreModule } from './archivado/archivado-core.module';
 import { ArchivadoRuntimeService } from './archivado/archivado-runtime.service';
 import { ArchivadoController } from './archivado/archivado.controller';
@@ -36,6 +38,7 @@ import { PeriodoDocumentalR2Repository } from './periodo-documental-r2.repositor
   imports: [ArchivadoCoreModule, DocumentoEventosModule, DocumentalV2Module],
   controllers: [ArchivadoController, DocumentosController, CargaSeguraController, TmpController, OrdenPagoCreacionController, FacturaTempMaterializationController, ReciboHonorarioTempMaterializationController],
   providers: [
+    OcrSourceService, OcrSourceResolver,
     TmpService, TmpRepository,
     FacturaTempMaterializationRepository,
     FacturaTempMaterializationService,

@@ -3,6 +3,7 @@ import { performanceEvent, performanceSpan, observeTransaction, performanceScena
 import { exigirAdmisionDocumentoFinanciero } from '../documental-v2/finanzas/admision-economica';
 import { exigirIdentidadVersionNm, exigirIdentidadPermanenteOcos } from './nm-identidad-version';
 import { ejecutarConfirmacion } from './archivado/archivado-postcommit';
+import { VersionCandidateRepository } from './version-candidate.repository';
 import { ArchivadoDocumentalService } from './archivado/archivado-documental.service';
 import { AlmacenRecuperacionRepository, AlmacenContexto, AlmacenScope } from './almacen-recuperacion.repository';
 import { buildClaveDocumental } from './identidad-documental';
@@ -627,6 +628,9 @@ export class DocumentosRepository {
         da.storage_key,
         da.ruta_archivo,
         da.nombre_archivo,
+        da.origen_archivo,
+        da.metadata,
+        d.tipo_documental AS documento_tipo_documental,
         d.cliente_abreviatura
       FROM documentos.documentos_archivos da
       LEFT JOIN documentos.documentos d
@@ -1952,6 +1956,10 @@ export class DocumentosRepository {
         performanceScenario('E03');performanceEvent('version.replay.satisfied');writer();
         return {ok:true,idempotente:true,documento,archivo,documentoId:params.documentoId,archivoId:params.archivoId,version:archivo.version};
       }
+      await new VersionCandidateRepository().vincularContextoConfirmacion(tx,archivo,{
+        actorId:Number(params.usuarioId),workspaceId:Number(params.workspaceId),
+        empresaCodigo:String(archivo.empresa_codigo),clienteDestinoId:Number(archivo.cliente_destino_id),
+      });
       if(documento.nm_contrato){
         if(Number(archivo.documento_id)!==params.documentoId){
           const [candidato]=await tx`SELECT * FROM documentos.documentos WHERE id=${Number(archivo.documento_id)}::integer`;

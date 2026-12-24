@@ -57,6 +57,19 @@ describe('Archivado runtime contextual',()=>{
     (service as any).nas=()=>({verificar:jest.fn().mockResolvedValue({})});
     expect(await service.previewUrl(7,'Bearer synthetic')).toMatchObject({expiresIn:120,url:expect.stringContaining('/preview/7')});
   });
+  it('each requested historical file resolves its exact NAS custody/version with original R2 absent',async()=>{
+    config.get=(key:string)=>({R2_NAS_VIEWER_ENABLED:'true',R2_NAS_PUBLIC_GATEWAY_URL:'http://localhost:3000',R2_NAS_PREVIEW_SECRET:'x'.repeat(32)} as any)[key];
+    const rows=[1,2].map(version=>({archivo_id:700+version,documento_id:600,version,
+      reserva_id:`10000000-0000-8000-a000-00000000000${version}`,empresa_codigo:'BBTI',cliente_destino_id:2,
+      nas_estado:'VERIFICADO',r2_estado:'ELIMINADO_ACREDITADO',sha256:String(version).repeat(64),tamano_bytes:'3',
+      ruta_relativa:`documentos/2026/12/BBTI/FACTURA__V${version}.pdf`}));
+    db.mockImplementation(async(_query:any,id:number)=>rows.filter(r=>r.archivo_id===id));
+    const verify=jest.fn(async r=>({sha256:r.sha256,bytes:3}));(service as any).nas=()=>({verificar:verify});
+    (service as any).storage={getArchivadoClient:()=>{throw new Error('ORIGINAL_R2_REMOVED')}};
+    for(const r of rows)expect(await service.previewUrl(r.archivo_id,'Bearer synthetic')).toMatchObject({url:expect.stringContaining(`/preview/${r.archivo_id}?ticket=`)});
+    expect(verify.mock.calls.map(([r])=>[r.archivo_id,r.version,r.ruta_relativa])).toEqual(rows.map(r=>[r.archivo_id,r.version,r.ruta_relativa]));
+    expect(db.mock.calls.map(c=>c[1])).toEqual([701,702]);
+  });
   it('NAS inaccesible conserva fallback solo si R2 esta presente',async()=>{
     config.get=(key:string)=>({R2_NAS_VIEWER_ENABLED:'true',R2_NAS_PUBLIC_GATEWAY_URL:'http://localhost:3000'} as any)[key];
     (service as any).nas=()=>({verificar:async()=>{throw new Error('offline')}});

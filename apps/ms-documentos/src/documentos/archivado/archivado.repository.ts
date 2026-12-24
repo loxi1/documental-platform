@@ -54,6 +54,21 @@ const DISTRIBUCION_CONTEXT_WHERE = `d.id=$1::uuid AND auth.c IS NOT NULL AND g.e
         AND a.sha256=d.sha256 AND a.tamano_bytes=d.tamano_bytes AND a.nas_destino=d.nas_destino
         AND a.confirmado_en IS NOT NULL`;
 
+// A stopped original attempt is not proof that a later recovery has stopped.
+// Audit sequence and lease generation must cover every durable physical reauthorization.
+const QUIESCENCIA_VIGENTE_SQL = `e.entidad_id=d.id::text AND e.empresa_codigo=d.empresa_codigo
+  AND e.accion='NM_EJECUTOR_DISTRIBUCION_DETENIDO'
+  AND e.despues @> jsonb_build_object('distribucionId',d.id,'destinoId',d.destino_id,
+    'intentoId',d.intento_id,'generacionIntento',d.intento_generacion,'ejecutorDetenido',true)
+  AND (e.despues->>'comprobadoEn')::timestamptz>=d.intento_en
+  AND NOT EXISTS(SELECT 1 FROM core.auditoria_eventos r
+    WHERE r.entidad_id=d.id::text AND r.empresa_codigo=d.empresa_codigo
+      AND r.accion='NM_REANUDACION_STAGING_VERIFICADO'
+      AND r.despues @> jsonb_build_object('destinoId',d.destino_id,'intentoId',d.intento_id,
+        'generacionIntento',d.intento_generacion)
+      AND (r.id>=e.id OR (e.despues->>'generacionLease') IS NULL
+        OR (e.despues->>'generacionLease')::bigint<(r.despues->>'generacionLease')::bigint))`;
+
 export class ArchivadoRepository {
   constructor(private readonly db: ArchivadoSql) {}
 
@@ -91,25 +106,62 @@ export class ArchivadoRepository {
     await this.db.query(`SELECT bbti_nm.nm_distribucion_finalizar($1::uuid,$2::bigint,$3::uuid,$4::bigint,$5::bigint)`,[l.id,l.generacion,l.token,auditoriaId,l.actorId]);
   }
 
-  async registrarEjecutorDistribucionDetenido(l:DistribucionNmLease,workspaceId:number,intento:string):Promise<void>{
+  async registrarReanudacionDistribucion(l:DistribucionNmLease,workspaceId:number,intento:string,
+    prueba:{sha256:string;bytes:number}):Promise<void>{
     this.validarLeaseNm(l);this.validarLeaseNm({...l,token:intento});
+    if(!Number.isSafeInteger(workspaceId)||workspaceId<=0||!Number.isSafeInteger(prueba.bytes)||prueba.bytes<=0
+      ||!/^[0-9a-f]{64}$/.test(prueba.sha256))throw new Error('NM_REANUDACION_PRUEBA_INVALIDA');
+    const rows=await this.db.query(`INSERT INTO core.auditoria_eventos
+      (workspace_id,usuario_id,empresa_codigo,modulo,entidad,entidad_id,accion,descripcion,despues)
+      SELECT $4::integer,$5::integer,d.empresa_codigo,'documentos','distribucion',d.id::text,
+        'NM_REANUDACION_STAGING_VERIFICADO','Publicación desde staging existente verificado',
+        jsonb_build_object('distribucionId',d.id,'destinoId',d.destino_id,'intentoId',d.intento_id,
+          'generacionIntento',d.intento_generacion,'generacionLease',d.generacion,'staging',d.staging_relativa,
+          'sha256',d.sha256,'bytes',d.tamano_bytes,'comprobadoEn',clock_timestamp())
+      FROM bbti_nm.distribuciones_documentales d
+      JOIN bbti_nm.destinos_fisicos_documentales p ON p.id=d.destino_id
+        AND p.propietario_tipo='DISTRIBUCION' AND p.distribucion_propietario=d.id
+        AND p.ruta_original=d.ruta_relativa AND p.nas_destino=d.nas_destino
+        AND p.sha256=d.sha256 AND p.tamano_bytes=d.tamano_bytes
+      WHERE d.id=$1::uuid AND d.generacion=$2::bigint AND d.lease_token=$3::uuid
+        AND d.trabajo_estado='PROCESANDO' AND d.operacion='CONCILIAR' AND d.lease_hasta>clock_timestamp()
+        AND d.intento_id=$6::uuid AND d.intento_abierto AND d.intento_operacion='PUBLICAR' AND d.respuesta IS NULL
+        AND d.sha256=$7::text AND d.tamano_bytes=$8::bigint AND d.deseada
+        AND d.staging_relativa=regexp_replace(d.ruta_relativa,'[^/]+$','')||'staging-'||d.intento_id::text||'/payload.bin'
+        AND EXISTS(SELECT 1 FROM core.auditoria_eventos e WHERE ${QUIESCENCIA_VIGENTE_SQL})
+      RETURNING id`,[l.id,l.generacion,l.token,workspaceId,l.actorId,intento,prueba.sha256,prueba.bytes]);
+    if(rows.length!==1)throw new Error('NM_REANUDACION_CAS_RECHAZADO');
+  }
+  async registrarEjecutorDistribucionDetenido(l:DistribucionNmLease,workspaceId:number,intento:string,
+    diagnostico?:{original:string;secundario?:string;smb?:import('./archivado-smb.adapter').DiagnosticoSmb}):Promise<void>{
+    this.validarLeaseNm(l);this.validarLeaseNm({...l,token:intento});
+    if(diagnostico){
+      if(Object.keys(diagnostico).some(k=>!['original','secundario','smb'].includes(k))
+        ||![diagnostico.original,...(diagnostico.secundario?[diagnostico.secundario]:[])].every(v=>/^[A-Za-z0-9_]{1,100}$/.test(v)))
+        throw new Error('NM_ERROR_NO_SANITIZADO');
+      const smb=diagnostico.smb;
+      if(smb&&(Object.keys(smb).some(k=>!['fase','ntStatus','exitCode','signal','timeout'].includes(k))
+        ||!['get','put','mkdir','rename','allinfo','UNKNOWN'].includes(smb.fase)
+        ||!Array.isArray(smb.ntStatus)||smb.ntStatus.length>8||smb.ntStatus.some(s=>!/^NT_STATUS_[A-Z0-9_]{1,64}$/.test(s))
+        ||(smb.exitCode!==null&&(!Number.isInteger(smb.exitCode)||smb.exitCode<0||smb.exitCode>255))
+        ||(smb.signal!==null&&!/^SIG[A-Z0-9]{1,12}$/.test(smb.signal))||typeof smb.timeout!=='boolean'))
+        throw new Error('NM_ERROR_NO_SANITIZADO');
+    }
     const rows=await this.db.query(`INSERT INTO core.auditoria_eventos
       (workspace_id,usuario_id,empresa_codigo,modulo,entidad,entidad_id,accion,descripcion,despues)
       SELECT $4::integer,$5::integer,d.empresa_codigo,'documentos','distribucion',d.id::text,
         'NM_EJECUTOR_DISTRIBUCION_DETENIDO','El ejecutor agotó su cadena local de I/O',
         jsonb_build_object('distribucionId',d.id,'destinoId',d.destino_id,'intentoId',d.intento_id,
-          'generacionIntento',d.intento_generacion,'ejecutorDetenido',true,'comprobadoEn',clock_timestamp())
+          'generacionIntento',d.intento_generacion,'generacionLease',d.generacion,'ejecutorDetenido',true,'comprobadoEn',clock_timestamp(),
+          'diagnostico',$7::text::jsonb)
       FROM bbti_nm.distribuciones_documentales d WHERE d.id=$1::uuid AND d.generacion=$2::bigint AND d.lease_token=$3::uuid
-        AND d.intento_id=$6::uuid AND d.intento_abierto RETURNING id`,[l.id,l.generacion,l.token,workspaceId,l.actorId,intento]);
+        AND d.intento_id=$6::uuid AND d.intento_abierto RETURNING id`,[l.id,l.generacion,l.token,workspaceId,l.actorId,intento,JSON.stringify(diagnostico??null)]);
     if(rows.length!==1)throw new Error('NM_QUIESCENCIA_NO_ACREDITADA');
   }
   async quiescenciaDistribucion(id:string):Promise<boolean>{
     const rows=await this.db.query(`SELECT d.id FROM bbti_nm.distribuciones_documentales d
-      JOIN core.auditoria_eventos e ON e.entidad_id=d.id::text AND e.empresa_codigo=d.empresa_codigo
-        AND e.accion='NM_EJECUTOR_DISTRIBUCION_DETENIDO'
-      WHERE d.id=$1::uuid AND d.intento_abierto AND e.despues @> jsonb_build_object('distribucionId',d.id,
-        'destinoId',d.destino_id,'intentoId',d.intento_id,'generacionIntento',d.intento_generacion,'ejecutorDetenido',true)
-        AND (e.despues->>'comprobadoEn')::timestamptz>=d.intento_en`,[id]);return rows.length>0;
+      WHERE d.id=$1::uuid AND d.intento_abierto
+        AND EXISTS(SELECT 1 FROM core.auditoria_eventos e WHERE ${QUIESCENCIA_VIGENTE_SQL})`,[id]);return rows.length>0;
   }
 
   /** Durable planning in the business commit. No physical I/O; no historical adoption. */
@@ -613,11 +665,13 @@ export class ArchivadoRepository {
       r2_estado=CASE WHEN $4::boolean THEN 'ELIMINACION_INCIERTA' ELSE 'AUSENTE_OBSERVADO' END`,
       'AUSENCIA_OBSERVADA_SIN_ATRIBUIR_AUTORIA',[intentoIniciado]);
   }
-  async iniciarEliminacion(l: LeaseArchivado, intento: string): Promise<void> {
+  async iniciarEliminacion(l: LeaseArchivado, intento: string,
+    prueba?:{cuenta:string;bucket:string;key:string;reservaId:string;etag:string;sha256:string;bytes:number}): Promise<void> {
     await this.cas(l,`r2_estado='ELIMINACION_INICIADA',operacion='ELIMINAR_R2',
       eliminacion_intento_id=$4,eliminacion_iniciada_en=clock_timestamp(),delete_respuesta_http=NULL,
       delete_respuesta_en=NULL,delete_request_id=NULL,delete_respuesta_intento_id=NULL,
-      ausencia_intento_id=NULL,r2_ausencia_comprobada_en=NULL`, 'DELETE_INTENT', [intento]);
+      ausencia_intento_id=NULL,r2_ausencia_comprobada_en=NULL`, 'DELETE_INTENT', [intento],undefined,
+      prueba?[intento,prueba]:undefined);
   }
   async autorizarEliminacion(l:LeaseArchivado,decision:Record<string,unknown>):Promise<void>{
     const rows=await this.db.query(`UPDATE ${TABLE} SET actualizado_en=clock_timestamp(),
@@ -643,7 +697,8 @@ export class ArchivadoRepository {
       proximo_intento=clock_timestamp()+interval '5 minutes',ultimo_error_codigo=$4,
       r2_estado=CASE WHEN $5::boolean THEN 'ELIMINACION_INCIERTA' ELSE r2_estado END`, motivo,[motivo,incierta]);
   }
-  private async cas(l: LeaseArchivado, assignments: string, event: string, values: unknown[] = [], intento?: string): Promise<void> {
+  private async cas(l: LeaseArchivado, assignments: string, event: string, values: unknown[] = [], intento?: string,
+    datos:unknown=values): Promise<void> {
     // assignments/event are internal constants, never request input or raw exception text.
     const rows = await this.db.query(`UPDATE ${TABLE} SET ${assignments},actualizado_en=clock_timestamp(),
       evidencia=evidencia||jsonb_build_array(jsonb_build_object('evento','${event}','fecha',clock_timestamp(),
@@ -653,7 +708,7 @@ export class ArchivadoRepository {
         'ausenciaAnterior',jsonb_build_object('intentoId',ausencia_intento_id,'fecha',r2_ausencia_comprobada_en)))
       WHERE id=$1 AND lease_token=$2 AND generacion=$3 AND trabajo_estado='PROCESANDO'
       AND lease_hasta>clock_timestamp()${intento ? ` AND eliminacion_intento_id=$${values.length+5}::uuid` : ''} RETURNING id`,
-      [l.id,l.token,l.generacion,...values,JSON.stringify(values),...(intento?[intento]:[])]);
+      [l.id,l.token,l.generacion,...values,JSON.stringify(datos),...(intento?[intento]:[])]);
     if (rows.length !== 1) throw new Error('ARCHIVADO_LEASE_PERDIDO');
   }
 }

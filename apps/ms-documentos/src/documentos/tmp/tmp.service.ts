@@ -1,3 +1,5 @@
+import { assertOcrEligible } from '../ocr-source/ocr-source.policy';
+import { OcrSourceService } from '../ocr-source/ocr-source.service';
 import { extensionArchivadoDesdeMime } from '../archivado/archivado-nomenclatura';
 import { ejecutarConfirmacion } from '../archivado/archivado-postcommit';
 import { ArchivadoRuntimeService } from '../archivado/archivado-runtime.service';
@@ -33,6 +35,7 @@ export class TmpService {
     @Optional() private readonly documentalV2?: OrquestarConfirmacionDocumentalV2UseCase,
     @Optional() private readonly archivado?: ArchivadoDocumentalService,
     @Optional() private readonly archivadoRuntime?: ArchivadoRuntimeService,
+    @Optional() private readonly ocrSource?: OcrSourceService,
 ) {}
 
   async comprasActor(actor: Identity, authorization: string | undefined, expedienteId: unknown, documentoBaseId: unknown, confirm = false): Promise<TmpActor> {
@@ -731,6 +734,7 @@ export class TmpService {
     actor: Identity,
     tipoEsperado: string,
     canalIngreso?: unknown,
+    authorization?: string,
   ) {
     this.id(tempId);
     const tipo = String(tipoEsperado ?? '').trim().toUpperCase();
@@ -743,8 +747,10 @@ export class TmpService {
         !['COMPRAS_NUEVO_UPLOAD_PRINCIPAL', 'COMPRAS_EDITAR_UPLOAD'].includes(canalIngreso)))
       throw new BadRequestException('TEMP_OCR_CANAL_NO_PERMITIDO');
 
+    if(this.ocrSource?.enabled())await this.ocrSource.authorizeActor(actor,authorization);
     const decision = await this.repository.locked(String(tempId), async c => {
       const row = await this.repository.own(c, tempId, actor);
+      assertOcrEligible(row);
       const facturaCompras=tipo==='FACTURA' && row.metadata?.comprasFactura
         ? comprasFacturaContext(row.metadata.comprasFactura.expedienteId,row.metadata.comprasFactura.documentoBaseId) : null;
       const compras=['OC','OS'].includes(tipo)||!!facturaCompras;
@@ -854,6 +860,11 @@ export class TmpService {
 
     const row = decision.row;
     const contextoCarga = decision.contextoCarga;
+    let ref:Awaited<ReturnType<OcrSourceService['issue']>>|undefined;
+    let resultado:any;
+    let sourceStale=false;
+    let dispatchStarted=false;
+    try {
     const clienteAbreviatura = String(
       row.empresa_codigo ?? '',
     ).trim().toUpperCase();
@@ -868,9 +879,9 @@ export class TmpService {
       process.env.OCR_REQUEST_SUBJECT?.trim() ||
       NatsSubjects.OcrProcesarArchivo;
 
-    const resultado = await firstValueFrom(
-      this.nats
-        .send(ocrRequestSubject, {
+    ref = this.ocrSource?.enabled()
+      ? await this.ocrSource.issue({kind:'TEMP',id:tempId,attemptId:decision.attemptId},authorization) : undefined;
+      const payload = {
           documentoId: null,
           archivoId: null,
           storageProvider: 'r2',
@@ -884,9 +895,25 @@ export class TmpService {
           canalIngreso: contextoCarga.canalIngreso,
           ...('expedienteId' in contextoCarga ? {expedienteId:contextoCarga.expedienteId,
             documentoBaseId:contextoCarga.documentoBaseId,tipoRelacionSugerida:contextoCarga.tipoRelacionSugerida} : {}),
-        })
-        .pipe(timeout(120000)),
-    );
+      };
+      const request = ref ? {...payload,protocolVersion:2,sourceRef:ref,ocrFallbackTimeoutSeconds:this.ocrSource!.fallbackTimeoutSeconds,storageKey:undefined,storageProvider:undefined} : payload;
+      if(ref)this.ocrSource!.assertEnvelope(request);
+      dispatchStarted=true; // Invocation itself is the uncertainty boundary, even if send throws synchronously.
+      resultado = await firstValueFrom(this.nats.send(ocrRequestSubject,request).pipe(timeout(ref?this.ocrSource!.requestTimeoutMs:120000)));
+      if(ref && resultado?.ok){
+        try{await this.ocrSource!.accept(ref,resultado);}catch(error){
+          if(error instanceof Error&&['OCR_TEMP_CLAIM_CHANGED','OCR_SOURCE_IDENTITY_CHANGED','OCR_SOURCE_NOT_AVAILABLE'].includes(error.message))sourceStale=true;
+          else throw error;
+        }
+      }
+    } catch(error){
+      if(!dispatchStarted){
+        await this.repository.locked(String(tempId),c=>this.repository.ocrReleaseUndispatched(c,tempId,actor,tipo,
+          {storageKey:decision.storageKey,attemptId:decision.attemptId,contextoCarga,
+            hash:row.hash_sha256,bytes:Number(row.tamano_bytes)}));
+      }
+      throw error;
+    } finally { if(ref)await this.ocrSource!.release(ref); }
 
     const accepted = await this.repository.locked(String(tempId), async c => {
       const current = await this.repository.own(c, tempId, actor);
@@ -911,6 +938,7 @@ export class TmpService {
         throw new ConflictException('TEMP_OCR_CLAIM_INVALIDO');
       }
 
+      if(sourceStale)return false;
       const persisted = await this.repository.ocrDone(c, tempId, tipo, resultado, { storageKey: decision.storageKey, attemptId: decision.attemptId, contextoCarga });
       if (persisted === false) return false;
       return true;

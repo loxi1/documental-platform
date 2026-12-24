@@ -16,15 +16,18 @@ export interface ArchivadoR2 {
   /** All operations validate configured account against the immutable reservation. */
   identidad(): { cuenta: string; bucket: string };
   comprobarOrigen?(row:ArchivadoRow):Promise<'PRESENTE'|'AUSENTE'>;
-  verificarOrigen?(row:ArchivadoRow):Promise<void>;
+  verificarOrigen?(row:ArchivadoRow):Promise<void|{etag:string;sha256:string;bytes:number}>;
   eliminarOrigen?(row:ArchivadoRow):Promise<{http:number;requestId:string|null}>;
   materializar?(row: ArchivadoRow): Promise<void>;
   leer(row: ContenidoArchivado): Promise<AsyncIterable<Uint8Array>>;
   comprobar(row: ContenidoArchivado): Promise<'PRESENTE' | 'AUSENTE'>;
   verificarParaEliminar?(row:ContenidoArchivado):Promise<{etag:string;sha256:string;bytes:number}>;
+  requiereVerificacionParaEliminar?():boolean;
   eliminarExacto(row: ContenidoArchivado): Promise<{ http: number; requestId: string | null }>;
 }
 export interface ArchivadoNas {
+  recuperarPublicacionDesdeStaging?(row:ContenidoArchivado,intento:{id:string;generacion:string;staging:string},
+    renovar:()=>Promise<void>,antesPublicar:(proof:PruebaContenido)=>Promise<void>):Promise<{publicacion:'PUBLICADO'|'COLLISION'|'YA_PRESENTE';prueba:PruebaContenido}>;
   /** Spool and verify input BEFORE no-replace publication; reread destination. */
   publicarSinReemplazo(row: ContenidoArchivado, source: AsyncIterable<Uint8Array>,
     renovarLease: () => Promise<void>, registrarStaging: (ruta: string) => Promise<void>): Promise<PruebaContenido>;
@@ -106,12 +109,37 @@ export class ArchivadoMoveService {
         const target:ContenidoArchivado={...origen,nm_contrato:false,nm_clase:'CUSTODIA_CONTABLE',ruta_relativa:d.ruta_relativa,
           sha256:d.sha256,tamano_bytes:d.tamano_bytes,reserva_id:d.id,staging_relativa:null};
         try{
-          const proof=await this.nas.verificar(target);
+          let proof:PruebaContenido;
+          if(this.nas.recuperarPublicacionDesdeStaging){
+            // The typed claim validates permanent ownership; recheck the exact domain/P4 identity
+            // under the same owning physical session before touching the old attempt's staging.
+            const fresh=await this.repo.leerDistribucionFocalAutorizada(id,actorId,workspaceId,
+              Number(d.documento_id),Number(d.archivo_id));
+            const current=fresh.distribucion;
+            if(!current.deseada||String(current.generacion)!==String(lease.generacion)||current.lease_token!==token
+              ||current.intento_id!==d.intento_id||String(current.intento_generacion)!==String(d.intento_generacion)
+              ||current.staging_relativa!==d.staging_relativa||current.ruta_relativa!==d.ruta_relativa
+              ||current.destino_id!==d.destino_id||current.sha256!==d.sha256
+              ||String(current.tamano_bytes)!==String(d.tamano_bytes)
+              ||!await this.repo.quiescenciaDistribucion(id))throw new Error('NM_RECUPERACION_CONTEXTO_CAMBIO');
+            const renovar=()=>this.repo.renovarDistribucion(lease,new Date(Date.now()+120000));
+            const result=await this.nas.recuperarPublicacionDesdeStaging(target,
+              {id:d.intento_id!,generacion:String(d.intento_generacion),staging:d.staging_relativa!},renovar,
+              async p=>{
+                if(d.respuesta!==null)throw new Error('NM_RECUPERACION_RESPUESTA_PREVIA');
+                await this.repo.registrarReanudacionDistribucion(lease,workspaceId,d.intento_id!,p);
+              });
+            proof=result.prueba;
+            if(result.publicacion!=='YA_PRESENTE')await this.repo.responderDistribucion(lease,d.intento_id!,true,
+              result.publicacion==='COLLISION'?'COLLISION':'OK');
+            // A new independent read is required after the adapter's publication/collision check.
+            proof=await this.nas.verificar(target);
+          }else proof=await this.nas.verificar(target);
           if(proof.sha256!==d.sha256||proof.bytes!==Number(d.tamano_bytes))throw new Error('NM_DISTRIBUCION_INTEGRIDAD');
           const evidenciaSha256=createHash('sha256').update(JSON.stringify({id,proof,intento:d.intento_id,origen:'CONCILIACION_POSITIVA'})).digest('hex');
           const audit=await this.repo.acreditarDistribucion(lease,workspaceId,{...proof,evidenciaSha256});
           await this.repo.finalizarDistribucion(lease,audit);return 'DISTRIBUCION_VERIFICADA';
-        }catch(error){await this.repo.marcarDistribucionIncierta(lease,'NM_CONCILIACION_POSITIVA_PENDIENTE');throw error;}
+        }catch(error){return this.falloDistribucion(lease,workspaceId,d.intento_id!,error);}
       }
       if(origen.nas_estado!=='VERIFICADO'||!this.nas.leerContenido)throw new Error('NM_MAESTRO_NAS_NO_DISPONIBLE');
       const token=randomUUID(),operacion=['VERIFICADO','INCIERTO'].includes(d.nas_estado)?'VERIFICAR':'PUBLICAR';
@@ -138,10 +166,32 @@ export class ArchivadoMoveService {
         return 'DISTRIBUCION_VERIFICADA';
       } catch(error){
         // All adapter awaits/finally blocks have settled. Do not infer this from lease expiry or process absence.
-        if(intento)await this.repo.registrarEjecutorDistribucionDetenido(lease,workspaceId,intento);
-        await this.repo.marcarDistribucionIncierta(lease,'NM_DISTRIBUCION_REQUIERE_CONCILIACION');throw error;
+        return this.falloDistribucion(lease,workspaceId,intento,error);
       }
     });
+  }
+
+  private async falloDistribucion(lease:Parameters<ArchivadoRepository['marcarDistribucionIncierta']>[0],
+    workspaceId:number,intento:string|null,error:unknown):Promise<never>{
+    const codigo=(e:unknown)=>{
+      const value=e as {code?:unknown;message?:unknown;name?:unknown};
+      return [value?.code,value?.message,value?.name].find(v=>typeof v==='string'&&/^[A-Za-z0-9_]{1,100}$/.test(v)) as string|undefined;
+    };
+    const errors:unknown[]=[error];
+    const raw=(error as {diagnosticoSmb?:import('./archivado-smb.adapter').DiagnosticoSmb})?.diagnosticoSmb;
+    const smb=raw?{fase:['get','put','mkdir','rename','allinfo'].includes(raw.fase)?raw.fase:'UNKNOWN',
+      ntStatus:Array.isArray(raw.ntStatus)?raw.ntStatus.filter(x=>/^NT_STATUS_[A-Z0-9_]{1,64}$/.test(x)).slice(0,8):[],
+      exitCode:Number.isInteger(raw.exitCode)&&Number(raw.exitCode)>=0&&Number(raw.exitCode)<=255?raw.exitCode:null,
+      signal:typeof raw.signal==='string'&&/^SIG[A-Z0-9]{1,12}$/.test(raw.signal)?raw.signal:null,timeout:raw.timeout===true}:undefined;
+    const detail={original:codigo(error)??'ERROR_NO_SANITIZADO',...(smb?{smb}:{})};
+    try{if(intento)await this.repo.registrarEjecutorDistribucionDetenido(lease,workspaceId,intento,detail);}catch(e){errors.push(e);}
+    try{await this.repo.marcarDistribucionIncierta(lease,'NM_DISTRIBUCION_REQUIERE_CONCILIACION');}catch(e){
+      errors.push(e);
+      try{if(intento)await this.repo.registrarEjecutorDistribucionDetenido(lease,workspaceId,intento,
+        {...detail,secundario:codigo(e)??'ERROR_NO_SANITIZADO'});}catch(audit){errors.push(audit);}
+    }
+    if(errors.length>1)throw new AggregateError(errors,'NM_DISTRIBUCION_FALLO_Y_DIAGNOSTICO');
+    throw error;
   }
 
   private async limpiarOrigenMaterializacion(row:ArchivadoRow,lease:LeaseArchivado):Promise<void>{
@@ -158,10 +208,15 @@ export class ArchivadoMoveService {
       await this.repo.evidenciaOrigen(lease,'ORIGEN_AUSENCIA',{key:o.key,intento:previo.datos.intento});return;
     }
     if(previo)throw new Error('ARCHIVADO_ORIGEN_ELIMINACION_INCIERTA');
-    await this.r2.verificarOrigen(row);
+    const proof=await this.r2.verificarOrigen(row);
+    if(this.r2.requiereVerificacionParaEliminar?.()
+      &&(!proof?.etag||proof.sha256!==row.sha256||proof.bytes!==Number(row.tamano_bytes)))
+      throw new Error('ARCHIVADO_DELETE_IDENTIDAD_NO_ACREDITADA');
     await this.repo.renovar(lease);
     const intento=randomUUID();
-    await this.repo.evidenciaOrigen(lease,'ORIGEN_INTENTO',{key:o.key,bucket:o.bucket,intento,sha256:row.sha256,bytes:Number(row.tamano_bytes)});
+    await this.repo.evidenciaOrigen(lease,'ORIGEN_INTENTO',{key:o.key,bucket:o.bucket,intento,
+      cuenta:row.r2_cuenta,reservaId:row.reserva_id,sha256:row.sha256,bytes:Number(row.tamano_bytes),
+      ...(proof?{etag:proof.etag}:{})});
     const response=await this.r2.eliminarOrigen(row);
     if(response.http<200||response.http>=300)throw new Error('ARCHIVADO_ORIGEN_DELETE_NO_EXITOSO');
     await this.repo.evidenciaOrigen(lease,'ORIGEN_RESPUESTA',{key:o.key,intento,http:response.http,requestId:response.requestId});
@@ -239,6 +294,7 @@ export class ArchivadoMoveService {
       // Recheck NAS and application availability immediately before destructive work.
       comprobarPrueba(await this.nas.verificar(row));
       if (!await this.disponibilidad.verificarLectura(row)) throw new Error('ARCHIVADO_VISOR_NO_DISPONIBLE');
+      let pruebaDelete: {etag:string;sha256:string;bytes:number}|undefined;
       if(this.politica.autorizacionDurableRequerida){
         const decision=await this.disponibilidad.autorizarEliminacion?.(row);
         if(!decision)throw new Error('ARCHIVADO_DELETE_PRODUCCION_NO_AUTORIZADO');
@@ -246,13 +302,24 @@ export class ArchivadoMoveService {
         const proof=await this.r2.verificarParaEliminar(row);
         if(!proof?.etag)throw new Error('ARCHIVADO_DELETE_IDENTIDAD_NO_ACREDITADA');
         comprobarPrueba(proof);
+        pruebaDelete=proof;
         await this.repo.autorizarEliminacion(lease,{...decision,r2:{cuenta:row.r2_cuenta,bucket:row.r2_bucket,
           key:row.r2_key,etag:proof.etag,sha256:proof.sha256,bytes:proof.bytes}});
+      } else if(this.r2.requiereVerificacionParaEliminar?.()) {
+        // Physical DEV needs the same object proof without inheriting PROD authorization.
+        // The executor already owns the physical session; no new connection or transaction is acquired.
+        if(!this.r2.verificarParaEliminar)throw new Error('ARCHIVADO_DELETE_IDENTIDAD_NO_ACREDITADA');
+        const proof=await this.r2.verificarParaEliminar(row);
+        if(!proof?.etag)throw new Error('ARCHIVADO_DELETE_IDENTIDAD_NO_ACREDITADA');
+        comprobarPrueba(proof);
+        pruebaDelete=proof;
       }
       await this.limpiarOrigenMaterializacion(row,lease);
       await renovacion();
       intentoId = randomUUID();
-      await this.repo.iniciarEliminacion(lease,intentoId); intentoIniciado = true;
+      await this.repo.iniciarEliminacion(lease,intentoId,pruebaDelete?{
+        cuenta:row.r2_cuenta,bucket:row.r2_bucket,key:row.r2_key,reservaId:row.reserva_id,
+        etag:pruebaDelete.etag,sha256:pruebaDelete.sha256,bytes:pruebaDelete.bytes}:undefined); intentoIniciado = true;
       const response = await this.r2.eliminarExacto(row);
       await this.repo.respuestaDelete(lease,intentoId,response.http,response.requestId);
       if (await this.r2.comprobar(row) !== 'AUSENTE') throw new Error('ARCHIVADO_AUSENCIA_NO_CONFIRMADA');

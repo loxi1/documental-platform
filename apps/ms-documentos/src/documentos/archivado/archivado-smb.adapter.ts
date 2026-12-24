@@ -10,6 +10,7 @@ import { Transform } from 'node:stream';
 import type { ArchivadoNas, PruebaContenido, ContenidoArchivado } from './archivado-move.service';
 
 type SmbConfig = { host: string; share: string; raiz: string; usuario: string; authFile: string; destino: string; production?: boolean };
+export type DiagnosticoSmb={fase:string;ntStatus:string[];exitCode:number|null;signal:string|null;timeout:boolean};
 /** DEV adapter only. Credentials are read by smbclient from a protected DEV auth file. */
 export class ArchivadoSmbAdapter implements ArchivadoNas {
   constructor(private readonly config: SmbConfig) {
@@ -49,14 +50,21 @@ export class ArchivadoSmbAdapter implements ArchivadoNas {
         env:{PATH:process.env.PATH ?? '/usr/bin:/bin',LANG:'C'},timeout:30000,
       });
       let output = ''; let overflow = false;
+      const fallo=(message:string,code:number|null,signal:NodeJS.Signals|null)=>{
+        const error=new Error(message) as Error&{diagnosticoSmb:DiagnosticoSmb};
+        error.diagnosticoSmb={fase:/^(get|put|mkdir|rename|allinfo)\s/.exec(command)?.[1]??'UNKNOWN',
+          ntStatus:[...new Set(output.match(/NT_STATUS_[A-Z0-9_]{1,64}/g)??[])].slice(0,8),
+          exitCode:code,signal:signal??null,timeout:child.killed&&!overflow&&signal!==null};
+        return error;
+      };
       const collect = (b: Buffer) => { if (output.length + b.length > 16384) { overflow = true;child.kill(); } else output += b.toString(); };
       child.stdout!.on('data',collect);child.stderr!.on('data',collect);
-      child.once('error',()=>reject(new Error('ARCHIVADO_SMB_EXEC_FAILED')));
+      child.once('error',()=>reject(fallo('ARCHIVADO_SMB_EXEC_FAILED',null,null)));
       child.once('close',(code,signal)=>{
         const codes=output.match(/NT_STATUS_[A-Z0-9_]+/g) ?? [];
         if (!overflow && !signal && allowMissing && codes.length && codes.every(c=>['NT_STATUS_OBJECT_NAME_NOT_FOUND','NT_STATUS_OBJECT_PATH_NOT_FOUND'].includes(c))) return resolve('ABSENT');
         if (!overflow && !signal && allowCollision && codes.length && codes.every(c=>c==='NT_STATUS_OBJECT_NAME_COLLISION')) return resolve('COLLISION');
-        if (overflow || signal || code !== 0 || codes.length) return reject(new Error('ARCHIVADO_SMB_IO_FAILED'));
+        if (overflow || signal || code !== 0 || codes.length) return reject(fallo('ARCHIVADO_SMB_IO_FAILED',code,signal));
         resolve('OK');
       });
     });
@@ -76,7 +84,8 @@ export class ArchivadoSmbAdapter implements ArchivadoNas {
     } finally {await rm(dir,{recursive:true,force:true});}
   }
   /** Same authorized path validator and SMB reader; streams verified spool without buffering the PDF. */
-  async *leerContenido(row: ContenidoArchivado): AsyncGenerator<Uint8Array> {
+  async *leerContenido(row: ContenidoArchivado, maxBytes?: number): AsyncGenerator<Uint8Array> {
+    if(maxBytes!==undefined){yield* this.leerAcotado(row,maxBytes);return;}
     const remote=this.ruta(row),dir=await mkdtemp(join(tmpdir(),'bbti-archive-source-'));
     try {
       const file=join(dir,'source.bin');await this.comando(`get ${remote} ${file}`);
@@ -86,6 +95,54 @@ export class ArchivadoSmbAdapter implements ArchivadoNas {
     } finally {await rm(dir,{recursive:true,force:true});}
   }
 
+  /** Bounded OCR path: a private FIFO provides backpressure instead of an unbounded SMB disk spool. */
+  private async *leerAcotado(row:ContenidoArchivado,maxBytes:number):AsyncGenerator<Uint8Array>{
+    const remote=this.ruta(row);
+    if(!Number.isSafeInteger(maxBytes)||maxBytes<=0||Number(row.tamano_bytes)!==maxBytes)
+      throw new Error('ARCHIVADO_NAS_LIMITE_INVALIDO');
+    const dir=await mkdtemp(join(tmpdir(),'bbti-archive-pull-')),fifo=join(dir,'source.pipe');
+    const env={PATH:process.env.PATH??'/usr/bin:/bin',LANG:'C'};
+    let reader:ReturnType<typeof spawn>|undefined,child:ReturnType<typeof spawn>|undefined;
+    const pending:Promise<unknown>[]=[];
+    try{
+      if(!/^\/[A-Za-z0-9_./-]+$/.test(fifo))throw new Error('ARCHIVADO_NAS_SPOOL_INVALIDO');
+      const fifoOk=await new Promise<boolean>(resolve=>{
+        const p=spawn('mkfifo',['-m','600',fifo],{shell:false,stdio:'ignore',env,timeout:5000});
+        p.once('error',()=>resolve(false));p.once('close',(code,signal)=>resolve(code===0&&!signal));
+      });
+      if(!fifoOk)throw new Error('ARCHIVADO_NAS_FIFO_NO_DISPONIBLE');
+      reader=spawn('cat',[fifo],{shell:false,stdio:['ignore','pipe','pipe'],env,timeout:35000});
+      let failed=false,diagnostics=0;
+      const collect=(b:Buffer)=>{diagnostics+=b.length;
+        if(diagnostics>16384||/NT_STATUS_/.test(b.toString())){failed=true;if(diagnostics>16384){child?.kill();reader?.kill();}}
+      };
+      reader.stderr?.on('data',collect);
+      const readDone=new Promise<boolean>(resolve=>{
+        reader!.once('error',()=>resolve(false));reader!.once('close',(code,signal)=>resolve(code===0&&!signal));
+      });
+      pending.push(readDone);
+      child=spawn('smbclient',[`//${this.config.host}/${this.config.share}`,'-A',this.config.authFile,'-m','SMB3',
+        '-c',`get ${remote} ${fifo}`],{shell:false,stdio:['ignore','pipe','pipe'],env,timeout:30000});
+      child.stdout?.on('data',collect);child.stderr?.on('data',collect);
+      const transferDone=new Promise<boolean>(resolve=>{
+        child!.once('error',()=>{reader?.kill();resolve(false);});
+        child!.once('close',(code,signal)=>{if(code!==0||signal||failed)reader?.kill();resolve(code===0&&!signal&&!failed);});
+      });
+      pending.push(transferDone);
+      const hash=createHash('sha256');let bytes=0;
+      for await(const chunk of reader.stdout!){bytes+=chunk.length;
+        if(bytes>maxBytes)throw new Error('ARCHIVADO_NAS_INTEGRIDAD');
+        hash.update(chunk);yield chunk;
+      }
+      if(!await transferDone||!await readDone)throw new Error('ARCHIVADO_SMB_IO_FAILED');
+      if(bytes!==maxBytes||hash.digest('hex')!==row.sha256)throw new Error('ARCHIVADO_NAS_INTEGRIDAD');
+    }finally{
+      if(child&&child.exitCode===null)child.kill();if(reader&&reader.exitCode===null)reader.kill();
+      await Promise.allSettled(pending);
+      await rm(dir,{recursive:true,force:true});
+    }
+  }
+
   async verificar(row: ContenidoArchivado): Promise<PruebaContenido> {
     const observed=performanceSpan('io.nas.independent_verify',{quality:'COMPOSITE_INTERVAL'});
     const remote=this.ruta(row),dir=await mkdtemp(join(tmpdir(),'bbti-archive-read-'));
@@ -93,6 +150,31 @@ export class ArchivadoSmbAdapter implements ArchivadoNas {
       const p=await this.hash(target);
       if (p.bytes!==Number(row.tamano_bytes)||p.sha256!==row.sha256) throw new Error('ARCHIVADO_NAS_INTEGRIDAD');observed('OK',p.bytes);return p;
     } finally {await rm(dir,{recursive:true,force:true});}
+  }
+  /** Resume only a stopped, durably owned attempt. Never creates directories, uploads or reads a source. */
+  async recuperarPublicacionDesdeStaging(row:ContenidoArchivado,intento:{id:string;generacion:string;staging:string},
+    renovar:()=>Promise<void>,antesPublicar:(proof:PruebaContenido)=>Promise<void>):Promise<{publicacion:'PUBLICADO'|'COLLISION'|'YA_PRESENTE';prueba:PruebaContenido}>{
+    const remote=this.ruta(row);
+    await renovar();
+    if(await this.comando(`allinfo ${remote}`,false,true)!=='ABSENT')
+      return{publicacion:'YA_PRESENTE',prueba:await this.verificar(row)};
+    if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(intento.id)
+      ||!/^[1-9][0-9]*$/.test(intento.generacion)
+      ||intento.staging!==row.ruta_relativa.slice(0,row.ruta_relativa.lastIndexOf('/')+1)+`staging-${intento.id}/payload.bin`)
+      throw new Error('NM_STAGING_INTENTO_NO_COINCIDE');
+    const staging=[this.config.raiz,intento.staging].filter(Boolean).join('/');
+    const dir=await mkdtemp(join(tmpdir(),'bbti-archive-resume-'));
+    try{
+      const local=join(dir,'staging.bin');
+      if(await this.comando(`get ${staging} ${local}`,false,true)==='ABSENT')throw new Error('NM_STAGING_AUSENTE');
+      const proof=await this.hash(local);
+      if(proof.bytes!==Number(row.tamano_bytes)||proof.sha256!==row.sha256)throw new Error('NM_STAGING_INTEGRIDAD');
+      await renovar();await antesPublicar(proof);await renovar();
+      // SMB rename without replace; a racing destination is accepted only after full verification.
+      // An uncertain response is never retried here: the next invocation can reconcile the destination.
+      const result=await this.comando(`rename ${staging} ${remote}`,true);
+      return{publicacion:result==='COLLISION'?'COLLISION':'PUBLICADO',prueba:await this.verificar(row)};
+    }finally{await rm(dir,{recursive:true,force:true});}
   }
   async publicarSinReemplazo(row: ContenidoArchivado, source: AsyncIterable<Uint8Array>, renovar: () => Promise<void>, registrarStaging: (ruta: string) => Promise<void>): Promise<PruebaContenido> {
     const remote=this.ruta(row),dir=await mkdtemp(join(tmpdir(),'bbti-archive-copy-'));

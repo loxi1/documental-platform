@@ -1,5 +1,5 @@
 jest.mock('@documental/database',()=>({sql:{}}));
-import { VersionCandidateRepository, candidateOperationId } from './version-candidate.repository';
+import { VersionCandidateRepository, candidateOperationId, expedienteVersionCandidata } from './version-candidate.repository';
 import { createHash } from 'node:crypto';
 const actor:any={actorId:4,workspaceId:8,empresaCodigo:'BBTEC',clienteDestinoId:1,requestId:'attempt'};
 const key='2ad0188b-de68-4e38-b8b2-311b35484dd6';
@@ -20,16 +20,16 @@ function fixture(){
   if(q.includes('SELECT * FROM documentos.carga_operaciones'))return row?[structuredClone(row)]:[];
   if(q.includes('INSERT INTO documentos.carga_operaciones')){
    row={id:90,storage_provider:'r2',storage_bucket:v[12],storage_key:v[13],metadata:JSON.parse(v[14]),payload_fingerprint:v[5],
-    nombre_archivo_original:v[8],content_type:v[9],tamano_bytes:v[10],hash_sha256:v[11],estado:'iniciada'};return [structuredClone(row)];
+    expediente_id:v[15],nombre_archivo_original:v[8],content_type:v[9],tamano_bytes:v[10],hash_sha256:v[11],estado:'iniciada'};return [structuredClone(row)];
   }
   if(q.includes("'{versionCandidate,phase}'")&&!q.includes("estado='completada'")){row.metadata.versionCandidate.phase='PUT_STARTED';return [{id:90}];}
   if(q.includes('nm_adquirir_anclas')){events.push('FINAL_GUARD');return [];}
   if(q.includes('INSERT INTO documentos.documentos_archivos')){
    events.push('INSERT_CANDIDATE');if(failInsert)throw Object.assign(Error('guard'),{code:'55P03'});
-   files.push({id:7,documento_id:v[0],metadata:JSON.parse(v[6]),hash_sha256:v[3],carga_operacion_id:v[12],version:1,es_version_actual:false,storage_key:v[2],storage_provider:'r2'});return [{id:7}];
+   files.push({id:7,documento_id:v[0],metadata:JSON.parse(v[6]),hash_sha256:v[3],carga_operacion_id:v[12],expediente_id:v[13],version:1,es_version_actual:false,storage_key:v[2],storage_provider:'r2'});return [{id:7}];
   }
   if(q.includes("estado='completada'")){
-   events.push('LINK_OPERATION');row.estado='completada';row.archivo_id=v[2];row.documento_id=v[1];row.metadata.versionCandidate.result=JSON.parse(v[3]);row.metadata.versionCandidate.phase='DELIVERED';return [{id:90}];
+   events.push('LINK_OPERATION');row.expediente_id=v[6];row.estado='completada';row.archivo_id=v[2];row.documento_id=v[1];row.metadata.versionCandidate.result=JSON.parse(v[3]);row.metadata.versionCandidate.phase='DELIVERED';return [{id:90}];
   }
   if(q.startsWith('SELECT id,documento_id,version'))return structuredClone(files);
   throw Error('Unexpected SQL in controlled fixture');
@@ -51,6 +51,7 @@ describe('VERSION_CANDIDATA durable consumer — offline equivalence',()=>{
   expect(f.db.reserve).toHaveBeenCalledTimes(1);expect(f.c.release).toHaveBeenCalledTimes(1);
   expect(f.c.unsafe.mock.calls.some(([q]:[string])=>q.includes('INSERT INTO documentos.documentos ('))).toBe(false);
  });
+ it('new durable load and candidate preserve the same server-derived expediente',async()=>{const f=fixture();await f.run();expect(f.row.expediente_id).toBe(1);expect(f.files[0].expediente_id).toBe(1)});
  it('R04/R05 preserves durable intent after 55P03, recovers without PUT, then replays one file',async()=>{
   const f=fixture();f.failInsert=true;await expect(f.run()).rejects.toMatchObject({code:'55P03'});
   expect(f.row.metadata.versionCandidate.phase).toBe('PUT_STARTED');expect(f.files).toHaveLength(0);

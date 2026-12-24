@@ -23,6 +23,25 @@ describe('Institutional NM NAS distribution executor (offline)',()=>{
   expect(h.repo.acreditarDistribucion.mock.invocationCallOrder[0]).toBeLessThan(h.repo.finalizarDistribucion.mock.invocationCallOrder[0]);
   expect(h.r2.leer).not.toHaveBeenCalled();expect(h.r2.eliminarExacto).not.toHaveBeenCalled();
  });
+ it('copies the same exact master version to February/March/May when all original R2 access is forbidden',async()=>{
+  const h=fixture(),original=JSON.stringify(h.origen),reads:unknown[]=[];
+  h.origen.archivo_id=780;h.origen.version=2;
+  const master=JSON.stringify(h.origen);
+  h.r2.leer.mockImplementation(()=>{throw new Error('ORIGINAL_R2_REMOVED')});
+  h.r2.eliminarExacto.mockImplementation(()=>{throw new Error('NO_DELETE_AUTHORIZATION')});
+  for(const month of [2,3,5]){
+   h.d.id=`5fce0a49-398c-499e-808c-327cc7f7285${month}`;h.d.destino_id=h.d.id;h.d.grupo_factura_id=100+month;
+   h.d.archivo_id=780;h.d.version=2;h.d.periodo_mes=month;
+   h.d.ruta_relativa=`documentos/2026/${String(month).padStart(2,'0')}/BBTEC/OC_001__GUIA_T001-1_20123456789__V2.pdf`;
+   await expect(h.service.procesarDistribucionExacta(h.d.id,4,5)).resolves.toBe('DISTRIBUCION_VERIFICADA');
+   reads.push(h.nas.publicarSinReemplazo.mock.calls.at(-1)![0].ruta_relativa);
+   expect(JSON.stringify(h.origen)).toBe(master);
+  }
+  expect(new Set(reads).size).toBe(3);expect(h.nas.leerContenido).toHaveBeenCalledTimes(3);
+  expect(h.r2.leer).not.toHaveBeenCalled();expect(h.r2.eliminarExacto).not.toHaveBeenCalled();
+  expect(h.nas.publicarSinReemplazo.mock.calls.every(([target])=>target.archivo_id===780&&target.version===2)).toBe(true);
+  expect(original).toContain('MAESTRO_RECEPCION');
+ });
  it('does not publish after an uncertain prior external operation',async()=>{
   const h=fixture();h.d.intento_abierto=true;expect(await h.service.procesarDistribucionExacta(h.d.id,4,5)).toBe('CONCILIACION_REQUERIDA');expect(h.nas.publicarSinReemplazo).not.toHaveBeenCalled();expect(h.repo.reclamarDistribucion).not.toHaveBeenCalled();
  });

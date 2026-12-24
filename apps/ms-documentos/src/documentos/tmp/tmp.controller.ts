@@ -169,6 +169,7 @@ export class TmpController {
       this.actor(headers),
       body.tipoEsperado,
       body.canalIngreso,
+      headers.authorization,
     );
   }
 

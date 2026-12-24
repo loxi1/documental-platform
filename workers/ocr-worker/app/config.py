@@ -1,3 +1,4 @@
+from typing import Literal
 from pydantic_settings import BaseSettings
 
 
@@ -16,6 +17,8 @@ class Settings(BaseSettings):
     r2_access_key_id: str | None = None
     r2_secret_access_key: str | None = None
     r2_region: str = "auto"
+    ocr_source_mode: Literal["legacy", "dual", "strict"] = "legacy"
+    ocr_source_spool_root: str | None = None
 
     class Config:
         env_file = ".env"

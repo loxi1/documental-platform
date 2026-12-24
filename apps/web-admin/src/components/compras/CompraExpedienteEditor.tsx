@@ -3121,35 +3121,37 @@ export function CompraExpedienteEditor({
                 Documentos de compra
               </CardTitle>
 
+              <div className="flex flex-wrap items-center justify-center gap-2 py-2">
+                  {!modoSoloLectura && facturaOption ? (
+                    <Button
+                      type="button"
+                      variant="default"
+                      size="sm"
+                      disabled={
+                        procesando ||
+                        !principalSeleccionado ||
+                        !isDocumentoConfirmado(principalSeleccionado)
+                      }
+                      onClick={() => { regularizacionRef.current = null; iniciarSeleccionArchivo(facturaOption, "adjunto"); }}
+                    >
+                      <FilePlus2 className="h-4 w-4" />
+                      Adjuntar factura
+                    </Button>
+                  ) : null}
 
-              {!modoSoloLectura && facturaOption ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="min-w-52 justify-center"
-                  disabled={
-                    procesando ||
-                    !principalSeleccionado ||
-                    !isDocumentoConfirmado(principalSeleccionado)
+                  {!modoSoloLectura && facturaOption && principalSeleccionado && isDocumentoConfirmado(principalSeleccionado) &&
+                    <Button type="button" variant="outline" disabled={procesando}
+                      onClick={()=>setRegularizacionContexto(Number(getDocumentoId(principalSeleccionado)))}>Regularizar Factura</Button>
                   }
-                  onClick={() => { regularizacionRef.current = null; iniciarSeleccionArchivo(facturaOption, "adjunto"); }}
-                >
-                  <FilePlus2 className="h-4 w-4" />
-                  {facturas.length ? "Adjuntar otra factura" : "Adjuntar factura"}
-                </Button>
-              ) : null}
 
-              {!modoSoloLectura && facturaOption && principalSeleccionado && isDocumentoConfirmado(principalSeleccionado) &&
-                <Button type="button" variant="outline" disabled={procesando}
-                  onClick={()=>setRegularizacionContexto(Number(getDocumentoId(principalSeleccionado)))}>Regularizar Factura</Button>}
-
-              {!modoSoloLectura &&
-              principalSeleccionado &&
-              !isDocumentoConfirmado(principalSeleccionado) ? (
-                <p className="text-xs text-muted-foreground">
-                  Valida primero la OC/OS para poder adjuntar facturas.
-                </p>
-              ) : null}
+                  {
+                    !modoSoloLectura && principalSeleccionado && !isDocumentoConfirmado(principalSeleccionado) ? (
+                      <p className="text-xs text-muted-foreground">
+                        Valida primero la OC/OS para poder adjuntar facturas.
+                      </p>
+                    ) : null
+                  }
+              </div>
             </div>
           </CardHeader>
 

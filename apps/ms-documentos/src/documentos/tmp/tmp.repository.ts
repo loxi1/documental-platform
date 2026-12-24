@@ -556,6 +556,28 @@ export class TmpRepository {
       WHERE id=${id} AND operacion_tipo='tmp' AND canal_ingreso<>'VERSION_CANDIDATA'`;
   }
 
+  /** Compensation is admitted only by the caller's pre-send boundary, never a general claim repair. */
+  async ocrReleaseUndispatched(c:Connection,id:number,actor:Identity,tipoEsperado:string,
+    identity:{storageKey:string;attemptId:string;contextoCarga:unknown;hash:string;bytes:number}):Promise<boolean>{
+    const rows=await c`UPDATE documentos.carga_operaciones
+      SET metadata=metadata-'ocrCandidate',actualizado_en=now()
+      WHERE id=${id} AND operacion_tipo='tmp' AND canal_ingreso<>'VERSION_CANDIDATA'
+        AND estado='almacenada' AND promovida_en IS NULL AND archivo_id IS NULL AND documento_id IS NULL
+        AND actor_id=${actor.actorId} AND workspace_id=${actor.workspaceId}
+        AND empresa_codigo=${actor.empresaCodigo} AND cliente_destino_id=${actor.clienteDestinoId}
+        AND storage_key=${identity.storageKey} AND hash_sha256=${identity.hash} AND tamano_bytes=${identity.bytes}
+        AND COALESCE(metadata->'integration','null'::jsonb)='null'::jsonb
+        AND COALESCE(metadata->'destinoReservado','null'::jsonb)='null'::jsonb
+        AND COALESCE(metadata->'documentalResult','null'::jsonb)='null'::jsonb
+        AND metadata #>> '{ocrCandidate,status}'='PROCESSING'
+        AND metadata #>> '{ocrCandidate,attemptId}'=${identity.attemptId}
+        AND metadata #>> '{ocrCandidate,storageKey}'=${identity.storageKey}
+        AND metadata #>> '{ocrCandidate,tipoEsperado}'=${tipoEsperado}
+        AND metadata #> '{ocrCandidate,contextoCarga}'=${JSON.stringify(identity.contextoCarga)}::jsonb
+      RETURNING id`;
+    return rows.length===1;
+  }
+
   async ocrDone(c: Connection, id: number, tipoEsperado: string, resultado: unknown, identity?: { storageKey: string; attemptId: string; contextoCarga?: { areaOrigen: string; canalIngreso: string | null } }) {
     const candidate = {
       status: 'DONE',

@@ -57,11 +57,19 @@ test('real SDK makes only one DELETE transport attempt even with a retryable ser
  const {createRequire}=require('node:module');
  const req=createRequire(path.join(process.env.BBTI_ARCHIVE_COMPILED,'../package.json'));
  const {S3Client}=req('@aws-sdk/client-s3');let attempts=0;
- const client=new S3Client({region:'auto',endpoint:'https://synthetic.invalid',
+ const body=Buffer.from('pdf'),hash=require('node:crypto').createHash('sha256').update(body).digest('hex');
+ const client=new S3Client({region:'auto',endpoint:'https://dev.r2.cloudflarestorage.com',
   credentials:{accessKeyId:'synthetic',secretAccessKey:'synthetic'},maxAttempts:4,
-  requestHandler:{handle:async()=>{attempts++;return {response:{statusCode:503,headers:{},body:Buffer.from('')}}}}});
+  requestHandler:{handle:async request=>{
+   if(request.method==='DELETE'){attempts++;return {response:{statusCode:503,headers:{},body:Buffer.from('')}};}
+   return {response:{statusCode:200,headers:{'content-length':'3',etag:'"identity"','last-modified':'Wed, 25 Nov 2026 00:00:00 GMT'},
+    body:require('node:stream').Readable.from(request.method==='GET'?[body]:[])}};
+  }}});
  const a=new ArchivadoR2Adapter(client,'dev','bucket');
- await assert.rejects(()=>a.eliminarExacto(row));assert.equal(attempts,1);
+ await conExclusionFisica(lock,'dev','bucket',row.r2_key,async()=>{
+  const exact={...row,sha256:hash};await a.verificarParaEliminar(exact);
+  await assert.rejects(()=>a.eliminarExacto(exact));
+ });assert.equal(attempts,1);
 });
 test('production source SHA mismatch never authorizes a later DELETE',async()=>{
  const calls=[],a=new ArchivadoR2Adapter({send:async cmd=>{

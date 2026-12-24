@@ -13,6 +13,16 @@ export function candidateOperationId(value: unknown): string {
     throw new BadRequestException('VERSION_OPERATION_ID_REQUIRED');
   return value.toLowerCase();
 }
+/** Tenant-authorized persisted context, never a field supplied by the upload form. */
+export function expedienteVersionCandidata(snapshot:any):number|null {
+  const values=[...(snapshot.expedientes??[]).map((e:any[])=>e[0]),
+    ...(snapshot.groups??[]).map((g:any[])=>g[10])].filter(v=>v!==null&&v!==undefined);
+  if(values.some(v=>!Number.isSafeInteger(Number(v))||Number(v)<=0))
+    throw new ConflictException('VERSION_OPERATION_CONTEXT_INVALID');
+  const ids=[...new Set(values.map(Number))];
+  if(ids.length>1)throw new ConflictException('VERSION_OPERATION_CONTEXT_AMBIGUOUS');
+  return ids[0]??null;
+}
 export type CandidateInput = { name: string; mime: string; bytes: number; hash: string;
   prefix: string; body: Buffer; area: string; observation: string | null; archiveEnabled?: boolean };
 type Actor = VersionDocumentalActor;
@@ -21,6 +31,50 @@ type Row = Record<string, any>;
 export class VersionCandidateRepository {
   private readonly retained = new Set<any>();
   constructor(private readonly database: any = sql) {}
+  /** Complete an old compatible NULL context inside the caller's final transaction, not a repair job.
+   * Original actor/workspace, fingerprint, snapshot, operation and physical identities remain unchanged. */
+  async vincularContextoConfirmacion(tx:any,file:any,actor:Pick<Actor,'actorId'|'workspaceId'|'empresaCodigo'|'clienteDestinoId'>&{requestId?:string}):Promise<void>{
+    if(!file.carga_operacion_id||file.origen_archivo!=='upload_version_candidata')return;
+    const rows=await tx.unsafe('SELECT * FROM documentos.carga_operaciones WHERE id=$1::bigint FOR UPDATE NOWAIT',[file.carga_operacion_id]);
+    const load=rows[0],candidate=load?.metadata?.versionCandidate;
+    if(rows.length!==1||load.canal_ingreso!==VERSION_CANDIDATE_CONSUMER)return;
+    if(!candidate||candidate.phase!=='DELIVERED'||load.estado!=='completada'
+      ||Number(load.archivo_id)!==Number(file.id)||Number(load.documento_id)!==Number(file.documento_id)
+      ||Number(candidate.documentId)!==Number(file.documento_id)||load.hash_sha256!==file.hash_sha256
+      ||candidate.operationId!==file.metadata?.versionCandidateOperationId
+      ||Number(load.actor_id)!==Number(file.creado_por)
+      ||Number(load.workspace_id)!==Number(file.workspace_id)||load.empresa_codigo!==file.empresa_codigo
+      ||Number(load.cliente_destino_id)!==Number(file.cliente_destino_id)
+      ||!Number.isSafeInteger(Number(load.tamano_bytes))||Number(load.tamano_bytes)<=0)
+      throw new ConflictException('VERSION_OPERATION_IDENTITY_CONFLICT');
+    const current=await this.context(tx,Number(file.documento_id),actor);
+    if(JSON.stringify(current)!==JSON.stringify(candidate.snapshot))throw new ConflictException('VERSION_OPERATION_CONTEXT_CHANGED');
+    const expediente=expedienteVersionCandidata(current);
+    if((load.expediente_id!=null&&Number(load.expediente_id)!==expediente)
+      ||(file.expediente_id!=null&&Number(file.expediente_id)!==expediente))
+      throw new ConflictException('VERSION_OPERATION_CONTEXT_CHANGED');
+    if(expediente===null)return;
+    if(load.expediente_id==null){
+      const event={event:'CONTEXT_CONFIRMED',expedienteId:expediente,actorId:actor.actorId,
+        workspaceId:actor.workspaceId,requestId:actor.requestId??null};
+      const changed=await tx.unsafe(`UPDATE documentos.carga_operaciones SET expediente_id=$2::bigint,
+        metadata=jsonb_set(metadata,'{versionCandidateEvidence}',coalesce(metadata->'versionCandidateEvidence','[]'::jsonb)
+          ||jsonb_build_array($8::text::jsonb)),actualizado_en=clock_timestamp()
+        WHERE id=$1::bigint AND expediente_id IS NULL AND archivo_id=$3::integer AND documento_id=$4::integer
+          AND hash_sha256=$5::text AND workspace_id=$6::bigint AND estado='completada'
+          AND canal_ingreso='VERSION_CANDIDATA' AND metadata#>>'{versionCandidate,fence}'=$7::text RETURNING id`,
+        [load.id,expediente,file.id,file.documento_id,file.hash_sha256,file.workspace_id,candidate.fence,JSON.stringify(event)]);
+      if(changed.length!==1)throw new ConflictException('VERSION_OPERATION_CAS_FAILED');
+    }
+    if(file.expediente_id==null){
+      const changed=await tx.unsafe(`UPDATE documentos.documentos_archivos SET expediente_id=$3::bigint
+        WHERE id=$1::integer AND documento_id=$2::integer AND expediente_id IS NULL AND carga_operacion_id=$4::bigint
+          AND hash_sha256=$5::text AND workspace_id=$6::bigint RETURNING id`,
+        [file.id,file.documento_id,expediente,load.id,file.hash_sha256,file.workspace_id]);
+      if(changed.length!==1)throw new ConflictException('VERSION_OPERATION_CAS_FAILED');
+      file.expediente_id=expediente;
+    }
+  }
   private async transaction<T>(c: any, work: () => Promise<T>): Promise<T> {
     let committing = false;
     try {
@@ -38,7 +92,7 @@ export class VersionCandidateRepository {
       throw error;
     }
   }
-  private async context(c: any, documentId: number, actor: Actor) {
+  private async context(c: any, documentId: number, actor: Pick<Actor,'actorId'|'workspaceId'|'empresaCodigo'|'clienteDestinoId'>) {
     const rows = await c.unsafe(`SELECT jsonb_build_object(
       'document',jsonb_build_object('id',d.id,'type',d.tipo_documental,'state',d.estado,
         'company',d.cliente_abreviatura,'date',d.fecha_emision,'native',d.nm_contrato,'founder',d.nm_grupo_origen,
@@ -129,21 +183,25 @@ export class VersionCandidateRepository {
         if (!input) throw new ConflictException('VERSION_OPERATION_NOT_FOUND');
         row = await this.transaction(c,async()=>{
           const snapshot = await this.context(c,documentId,actor);
+          const expedienteId=expedienteVersionCandidata(snapshot);
           const fingerprint = this.fingerprint(documentId,actor,input);
           const fence = randomUUID(), physical = randomUUID(), storageKey = input.prefix+physical+'__'+input.name;
           const metadata = { versionCandidateEvidence:[{event:'RESERVED',requestId:actor.requestId??null,actorId:actor.actorId,at:new Date().toISOString()}], integration:{consumer:VERSION_CANDIDATE_CONSUMER,identity:key}, versionCandidate:{schemaVersion:1,
             operationId:key,documentId,snapshot,fence,attempt:1,phase:'PRE_PUT',area:input.area,observation:input.observation,archiveEnabled:Boolean(input.archiveEnabled)} };
           const rows = await c.unsafe(`INSERT INTO documentos.carga_operaciones(operacion_tipo,workspace_id,empresa_codigo,
             cliente_destino_id,actor_id,idempotency_key,payload_fingerprint,fingerprint_version,request_id,correlation_id,
-            canal_ingreso,nombre_archivo_original,content_type,tamano_bytes,hash_sha256,storage_provider,storage_bucket,storage_key,expira_en,metadata)
+            canal_ingreso,nombre_archivo_original,content_type,tamano_bytes,hash_sha256,storage_provider,storage_bucket,storage_key,expira_en,metadata,expediente_id)
             VALUES('tmp',$1,$2,$3,$4,$5,$6,'version-candidate-v1',$7,$8,'VERSION_CANDIDATA',$9,$10,$11,$12,'r2',$13,$14,
-              now()+interval '24 hours',$15::jsonb) RETURNING *`, [actor.workspaceId,actor.empresaCodigo,actor.clienteDestinoId,
+              now()+interval '24 hours',$15::jsonb,$16::bigint) RETURNING *`, [actor.workspaceId,actor.empresaCodigo,actor.clienteDestinoId,
             actor.actorId,'VERSION_CANDIDATA:'+key,fingerprint,actor.requestId??null,actor.correlationId??null,input.name,input.mime,
-            input.bytes,input.hash,bucket,storageKey,JSON.stringify(metadata)]);
+            input.bytes,input.hash,bucket,storageKey,JSON.stringify(metadata),expedienteId]);
           return rows[0];
         });
       }
       const current = row!; const candidate = current.metadata.versionCandidate;
+      const expedienteId=expedienteVersionCandidata(candidate.snapshot);
+      if(current.expediente_id!=null&&Number(current.expediente_id)!==expedienteId)
+        throw new ConflictException('VERSION_OPERATION_CONTEXT_CHANGED');
       if (current.storage_provider !== 'r2' || current.storage_bucket !== bucket)
         throw new ConflictException('VERSION_OPERATION_STORAGE_CHANGED');
       if (input) {
@@ -192,15 +250,17 @@ export class VersionCandidateRepository {
           await exigirAdmisionDocumentoFinanciero(c,documentId,candidate.snapshot.document.type);
           const files = await c.unsafe(`INSERT INTO documentos.documentos_archivos(documento_id,nombre_archivo,ruta_archivo,
             hash_sha256,tipo_version,area_origen,estado,origen_archivo,observacion,metadata,storage_provider,storage_bucket,
-            storage_key,public_url,version,es_version_actual,workspace_id,empresa_codigo,cliente_destino_id,creado_por,carga_operacion_id)
-            VALUES($1,$2,$3,$4,NULL,$5,'subido','upload_version_candidata',$6,$7::jsonb,'r2',$8,$3,NULL,1,false,$9,$10,$11,$12,$13) RETURNING id`,
+            storage_key,public_url,version,es_version_actual,workspace_id,empresa_codigo,cliente_destino_id,creado_por,carga_operacion_id,expediente_id)
+            VALUES($1,$2,$3,$4,NULL,$5,'subido','upload_version_candidata',$6,$7::jsonb,'r2',$8,$3,NULL,1,false,$9,$10,$11,$12,$13,$14::bigint) RETURNING id`,
             [documentId,current.nombre_archivo_original,current.storage_key,current.hash_sha256,candidate.area,candidate.observation,
               JSON.stringify({origen:'UPLOAD_VERSION_CANDIDATA',...(candidate.archiveEnabled?{archivadoNuevo:true,contentType:current.content_type,
                 tamanoBytes:Number(current.tamano_bytes)}:{}),documentoIdDestino:documentId,empresaCodigo:actor.empresaCodigo,
-                versionCandidateOperationId:key}),bucket,actor.workspaceId,actor.empresaCodigo,actor.clienteDestinoId,actor.actorId,current.id]);
+                versionCandidateOperationId:key}),bucket,actor.workspaceId,actor.empresaCodigo,actor.clienteDestinoId,actor.actorId,current.id,
+              expedienteVersionCandidata(candidate.snapshot)]);
           const result = {ok:true,documentoId:documentId,archivoId:Number(files[0].id),storageProvider:'r2',
             storageKey:current.storage_key,esVersionActual:false,operationId:key};
           const done = await c.unsafe(`UPDATE documentos.carga_operaciones SET estado='completada',requiere_reconciliacion=false,
+            expediente_id=$7::bigint,
             almacenada_en=coalesce(almacenada_en,now()),completada_en=now(),documento_id=$2,archivo_id=$3,
             destino_storage_provider=storage_provider,destino_storage_bucket=storage_bucket,destino_storage_key=storage_key,
             destino_hash_sha256=hash_sha256,destino_tamano_bytes=tamano_bytes,promovida_en=now(),actualizado_en=now(),
@@ -209,7 +269,7 @@ export class VersionCandidateRepository {
               || jsonb_build_object('versionCandidateEvidence',coalesce(metadata->'versionCandidateEvidence','[]'::jsonb)
                 || jsonb_build_array(jsonb_build_object('event','CANDIDATE_DELIVERED','requestId',$6::text,'at',clock_timestamp())))
             WHERE id=$1 AND archivo_id IS NULL AND metadata->'versionCandidate'->>'fence'=$5 RETURNING id`,
-            [current.id,documentId,result.archivoId,JSON.stringify(result),candidate.fence,actor.requestId??null]);
+            [current.id,documentId,result.archivoId,JSON.stringify(result),candidate.fence,actor.requestId??null,expedienteId]);
           if (done.length !== 1) throw new ConflictException('VERSION_OPERATION_CAS_FAILED');
           return result;
         });

@@ -1,3 +1,5 @@
+import { OcrSourceService } from './ocr-source/ocr-source.service';
+import { assertOcrEligible } from './ocr-source/ocr-source.policy';
 import { withAuthorizedCausalFixture } from '../common/performance/documental-performance';
 import { performanceEvent, performanceSpan } from '../common/performance/documental-performance';
 import { exigirAdmisionDocumentoFinanciero } from '../documental-v2/finanzas/admision-economica';
@@ -51,6 +53,7 @@ export class DocumentosService {
     private readonly confirmacionDocumental: ConfirmacionDocumentalService,
     private readonly grupoFacturaRepository: GrupoFacturaRepository,
     @Optional() private readonly archivado?: ArchivadoDocumentalService,
+    @Optional() private readonly ocrSource?: OcrSourceService,
   ) {}
 
   findAll(filters: DocumentosFilters) {
@@ -288,17 +291,17 @@ export class DocumentosService {
     };
   }
 
-  async procesarOcrArchivo(archivoId: number, contexto: ProcesarArchivoOcrContexto = {}) {
+  async procesarOcrArchivo(archivoId: number, contexto: ProcesarArchivoOcrContexto = {}, authorization?: string) {
     // Explicit historical reprocessing keeps its semantics. Normal uploads/recovery
     // share extraction in this process; the repository serializes cross-process saves.
-    if (contexto.reprocesar === true) return this.procesarOcrArchivoInterno(archivoId, contexto);
-    const key = JSON.stringify([archivoId, contexto.tipoEsperado ?? null,
+    if (contexto.reprocesar === true) return this.procesarOcrArchivoInterno(archivoId, contexto, authorization);
+    const key = JSON.stringify([archivoId, authorization ?? null, contexto.tipoEsperado ?? null,
       contexto.areaOrigen ?? null, contexto.expedienteId ?? null,
       contexto.documentoBaseId ?? null, contexto.tipoRelacionSugerida ?? null,
       contexto.canalIngreso ?? null]);
     const current = this.ocrEnCurso.get(key);
     if (current) return current;
-    const pending = this.procesarOcrArchivoInterno(archivoId, contexto);
+    const pending = this.procesarOcrArchivoInterno(archivoId, contexto, authorization);
     this.ocrEnCurso.set(key, pending);
     try { return await pending; }
     finally { if (this.ocrEnCurso.get(key) === pending) this.ocrEnCurso.delete(key); }
@@ -307,6 +310,7 @@ export class DocumentosService {
   private async procesarOcrArchivoInterno(
     archivoId: number,
     contexto: ProcesarArchivoOcrContexto,
+    authorization?: string,
   ) {
     const archivo = await this.repo.findArchivoById(archivoId);
 
@@ -314,6 +318,7 @@ export class DocumentosService {
       throw new NotFoundException(`Archivo ${archivoId} no encontrado`);
     }
 
+    assertOcrEligible(archivo, { tipo_documental: archivo.documento_tipo_documental });
     const clienteAbreviatura = String(
       archivo.cliente_abreviatura ?? '',
     ).trim().toUpperCase();
@@ -358,11 +363,18 @@ export class DocumentosService {
       canalIngreso: contexto.canalIngreso ?? null,
     };
 
-    const result = this.limpiarCamposLegacyOcr(
-      await firstValueFrom(
-        this.nats.send(process.env.OCR_REQUEST_SUBJECT?.trim() || NatsSubjects.OcrProcesarArchivo, payload),
-      ),
-    );
+    const ref = this.ocrSource?.enabled()
+      ? await this.ocrSource.issue({kind:'FILE',id:archivoId},authorization) : undefined;
+    let reply: any;
+    try {
+      const request = ref ? {...payload,protocolVersion:2,sourceRef:ref,ocrFallbackTimeoutSeconds:this.ocrSource!.fallbackTimeoutSeconds,
+        storageKey:undefined,storageProvider:undefined} : payload;
+      if(ref)this.ocrSource!.assertEnvelope(request);
+      const response = this.nats.send(process.env.OCR_REQUEST_SUBJECT?.trim() || NatsSubjects.OcrProcesarArchivo,request);
+      reply = await firstValueFrom(ref ? response.pipe(timeout(this.ocrSource!.requestTimeoutMs)) : response);
+      if(ref && reply?.ok)await this.ocrSource!.accept(ref,reply);
+    } finally { if(ref)await this.ocrSource!.release(ref); }
+    const result = this.limpiarCamposLegacyOcr(reply);
 
     if (result?.ok) {
       const saved = await this.repo.saveOcrResultado({

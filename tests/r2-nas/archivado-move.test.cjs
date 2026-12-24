@@ -13,6 +13,43 @@ function fixture({row:over={},enabled=false,absent=false}={}){
 }
 test('default policy preserves R2 after verified NAS',async()=>{const f=fixture();assert.equal(await f.service().procesarUno('BBTI',1),'NAS_VERIFICADO_DELETE_DESHABILITADO');assert(!f.events.includes('delete'));assert(f.events.includes('nas-durable'))});
 test('durable intent and response precede completion',async()=>{const f=fixture({enabled:true});assert.equal(await f.service().procesarUno('BBTI',1),'COMPLETADO');for(const[a,b]of[['nas-durable','intent-durable'],['intent-durable','delete'],['delete','response-durable'],['response-durable','complete']])assert(f.events.indexOf(a)<f.events.indexOf(b))});
+test('physical DEV proof precedes intent without inheriting production authorization',async()=>{
+ const f=fixture({enabled:true});f.r2.requiereVerificacionParaEliminar=()=>true;
+ f.r2.verificarParaEliminar=async()=>{f.events.push('dev-object-proof');return{etag:'"opaque"',sha256:f.row.sha256,bytes:3}};
+ f.repo.autorizarEliminacion=async()=>assert.fail('DEV must not forge a PROD authorization');
+ let captured;
+ f.repo.iniciarEliminacion=async(lease,intento,prueba)=>{captured={lease,intento,prueba};f.events.push('intent-durable')};
+ assert.equal(await f.service().procesarUno('BBTI',1),'COMPLETADO');
+ assert(f.events.indexOf('nas-durable')<f.events.indexOf('dev-object-proof'));
+ assert(f.events.indexOf('dev-object-proof')<f.events.indexOf('intent-durable'));
+ assert.equal(f.events.filter(e=>e==='dev-object-proof').length,1);
+ assert.deepEqual(captured.prueba,{cuenta:f.row.r2_cuenta,bucket:f.row.r2_bucket,key:f.row.r2_key,
+  reservaId:f.row.reserva_id,etag:'"opaque"',sha256:f.row.sha256,bytes:3});
+});
+test('DEV DELETE intent persists exact proof through existing fenced additive journal',async()=>{
+ let call;const repo=new ArchivadoRepository({query:async(q,v)=>{call={q,v};return[{id:'1'}]}});
+ const proof={cuenta:'dev',bucket:'bucket',key:'documentos/exact.pdf',reservaId:'reservation',etag:'"opaque"',sha256:'a'.repeat(64),bytes:3};
+ await repo.iniciarEliminacion({id:'1',token:'lease',generacion:'2'},'attempt',proof);
+ assert.deepEqual(call.v.slice(0,4),['1','lease','2','attempt']);
+ assert.deepEqual(JSON.parse(call.v[4]),['attempt',proof]);
+ const parameters=[...new Set([...call.q.matchAll(/\$(\d+)/g)].map(m=>Number(m[1])))].sort((a,b)=>a-b);
+ assert.deepEqual(parameters,[1,2,3,4,5]);assert.equal(call.v.length,5);
+ for(const part of ["'DELETE_INTENT'",'evidencia=evidencia||','lease_token=$2','generacion=$3','lease_hasta>clock_timestamp()'])assert(call.q.includes(part));
+});
+test('failed durable DEV proof intent prevents physical DELETE',async()=>{
+ const f=fixture({enabled:true});f.r2.requiereVerificacionParaEliminar=()=>true;
+ f.r2.verificarParaEliminar=async()=>({etag:'"opaque"',sha256:f.row.sha256,bytes:3});
+ f.repo.iniciarEliminacion=async()=>{throw Error('ARCHIVADO_LEASE_PERDIDO')};
+ await assert.rejects(()=>f.service().procesarUno('BBTI',1),/LEASE_PERDIDO/);assert(!f.events.includes('delete'));
+});
+test('physical DEV missing or wrong proof stops before DELETE and intent',async()=>{
+ for(const wrong of [false,true]){
+  const f=fixture({enabled:true});f.r2.requiereVerificacionParaEliminar=()=>true;
+  if(wrong)f.r2.verificarParaEliminar=async()=>({etag:'"opaque"',sha256:'0'.repeat(64),bytes:3});
+  await assert.rejects(()=>f.service().procesarUno('BBTI',1));
+  assert(!f.events.includes('delete'));assert(!f.events.includes('intent-durable'));
+ }
+});
 test('wrong account stops before copying or deletion',async()=>{const f=fixture({enabled:true});f.r2.identidad=()=>({cuenta:'prod',bucket:'dev-bucket'});await assert.rejects(()=>f.service().procesarUno('BBTI',1),/ENTORNO_NO_COINCIDE/);assert(!f.events.includes('read'));assert(!f.events.includes('delete'))});
 test('incomplete reservation never reaches storage',async()=>{const f=fixture({row:{confirmado_en:null}});await assert.rejects(()=>f.service().procesarUno('BBTI',1),/NO_CONFIRMADO/);assert(!f.events.includes('read'))});
 test('NAS hash mismatch prevents delete',async()=>{const f=fixture({enabled:true});f.nas.publicarSinReemplazo=async()=>({sha256:'b'.repeat(64),bytes:3});await assert.rejects(()=>f.service().procesarUno('BBTI',1),/INTEGRIDAD_NO_COINCIDE/);assert(!f.events.includes('delete'))});

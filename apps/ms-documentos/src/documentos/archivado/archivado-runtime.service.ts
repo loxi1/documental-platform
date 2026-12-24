@@ -62,6 +62,7 @@ export class ArchivadoRuntimeService {
     if(destino.production){const endpoint=await client.config.endpoint?.();
       if(!endpoint||endpoint.protocol!=='https:'||endpoint.hostname!==`${cuenta}.r2.cloudflarestorage.com`)throw new Error('ARCHIVADO_R2_ENDPOINT_NO_ACREDITADO');}
     const r2=new ArchivadoR2Adapter(client,input.cuenta,input.bucket,undefined,{exclusionRequerida:true});
+    await r2.acreditarProveedor();
     const connection=await sql.reserve();
     try{return await conExclusionFisica(connection,input.cuenta,input.bucket,input.storageKey,async()=>{
       const rows=await connection`SELECT * FROM documentos.expedientes_importaciones
@@ -462,6 +463,8 @@ export class ArchivadoRuntimeService {
   private requireEnabled(){if(!this.habilitado())throw new ServiceUnavailableException('ARCHIVADO_NO_HABILITADO');}
   private db():ArchivadoSql{return{query:async<T>(q:string,v:unknown[])=>await sql.unsafe(q,v as any[]) as T[]};}
   private tokens(){return new ArchivadoPreviewToken(this.config.get<string>('R2_NAS_PREVIEW_SECRET')??'');}
+  /** Internal OCR reader: custody/auth are resolved by OcrSourceResolver, never a preview ticket. */
+  leerContenidoOcr(row:ArchivadoRow,maxBytes:number){return this.nas().leerContenido(row,maxBytes);}
   private nas(){
     const file=this.config.get<string>('R2_NAS_SMB_AUTH_FILE');
     if(!file)throw new ServiceUnavailableException('ARCHIVADO_NAS_AUTH_NO_CONFIGURADA');
@@ -889,7 +892,10 @@ export class ArchivadoRuntimeService {
     const bucket=this.config.get<string>('R2_BUCKET')||this.config.get<string>('R2_BUCKET_NAME')||this.config.get<string>('STORAGE_R2_BUCKET');
     if(!cuenta||!bucket)throw new ServiceUnavailableException('ARCHIVADO_R2_IDENTIDAD_NO_CONFIGURADA');
     const production=this.config.get<string>('NODE_ENV')==='production';
+    // Authorization remains environment-specific; real SDK deletion proof is mandatory in every environment.
+    // The adapter requires the canonical Cloudflare endpoint in DEV as well as PROD.
     const r2=new ArchivadoR2Adapter(this.storage.getArchivadoClient(),cuenta,bucket,this.storage,{exclusionRequerida:production});
+    await r2.acreditarProveedor();
     const productionApproval=production?await this.eliminacionProduccionAutorizada(s,exacta):null;
     const deleteRequested=production?!!productionApproval:this.eliminacionDevAutorizada(s,exacta);
     const deleteEligible=deleteRequested&&await this.permitido({id:exacta!.id,archivo_id:exacta!.archivoId,documento_id:exacta!.documentoId,

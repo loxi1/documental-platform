@@ -172,8 +172,9 @@ export class DocumentosController {
       canalIngreso?: string;
       reprocesar?: boolean;
     } = {},
+    @Headers('authorization') authorization?: string,
   ) {
-    return this.service.procesarOcrArchivo(archivoId, body);
+    return this.service.procesarOcrArchivo(archivoId, body, authorization);
   }
 
   @Get('ocr-resultados')

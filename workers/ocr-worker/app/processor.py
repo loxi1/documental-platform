@@ -1,8 +1,10 @@
+import os
 from pathlib import Path
 
 from app.schemas import OcrProcesarArchivoPayload
 from app.storage import resolve_local_path, file_exists
 from app.extractors.text_extractor import extract_text
+from app.extractors.ocr_fallback import private_ocr_output
 from app.extractors.type_metadata_extractor import extract_metadata_by_type
 from app.extractors.qr_sunat_extractor import build_initial_metadata_source
 from app.result_builder import build_ocr_result
@@ -90,13 +92,31 @@ def resolve_expected_type(payload: OcrProcesarArchivoPayload) -> str | None:
     return normalize_document_type(tipo)
 
 
-async def process_file(payload: OcrProcesarArchivoPayload) -> dict:
+async def process_file(payload: OcrProcesarArchivoPayload, source_reader=None) -> dict:
+    if payload.protocolVersion == 2:
+        try:
+            if payload.ocrFallbackTimeoutSeconds < int(os.getenv("OCR_FALLBACK_TIMEOUT_SECONDS", "180")):
+                return {"ok": False, "error": "OCR_V2_TIMEOUT_CONFIG_MISMATCH"}
+        except ValueError:
+            return {"ok": False, "error": "OCR_V2_TIMEOUT_CONFIG_MISMATCH"}
+        if source_reader is None:
+            return {"ok": False, "error": "OCR_V2_READER_REQUIRED"}
+        async with source_reader.read(payload.sourceRef) as (path, provider):
+            with private_ocr_output(path.parent):
+                result = process_resolved(payload, path)
+            result["archivo"].update(storageProvider=provider, storageKey=None, resolvedPath=None)
+            result["byteSourceUsed"] = provider
+            result["protocolVersion"] = 2
+            return result
     resolved = resolve_file_path(payload)
 
     if isinstance(resolved, dict):
         return resolved
 
-    file_path: Path = resolved
+    return process_resolved(payload, resolved)
+
+
+def process_resolved(payload: OcrProcesarArchivoPayload, file_path: Path) -> dict:
     payload_cliente = normalize_cliente_abreviatura(payload.clienteAbreviatura)
 
     text = extract_text(file_path)

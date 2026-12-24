@@ -38,7 +38,7 @@ class SubjectTests(unittest.IsolatedAsyncioTestCase):
             "app.processor": types.SimpleNamespace(process_file=process),
         }):
             spec.loader.exec_module(module)
-        nc = types.SimpleNamespace(connect=AsyncMock(), publish=AsyncMock())
+        nc = types.SimpleNamespace(connect=AsyncMock(), publish=AsyncMock(), max_payload=4096)
 
         async def subscribe(subject, cb):
             nc.subject = subject
@@ -49,6 +49,7 @@ class SubjectTests(unittest.IsolatedAsyncioTestCase):
 
         nc.subscribe = AsyncMock(side_effect=subscribe)
         module.NATS = Mock(return_value=nc)
+        module.SourceReader = Mock(return_value=types.SimpleNamespace(preflight=Mock()))
         module.console = Mock()
         with patch.object(module.asyncio, "sleep", AsyncMock(side_effect=StopLoop)):
             with self.assertRaises(StopLoop):
@@ -74,17 +75,27 @@ class SubjectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(nc.publish.call_args_list[0].args[0], "lab.documento.clasificado")
         self.assertEqual(nc.publish.call_args_list[1].args[0], "_INBOX.fixture")
         logged = [json.loads(c.args[0]) for c in console.log.call_args_list if c.args[0].startswith('{')]
-        self.assertEqual(logged, [{"archivoId": 1, "storage_key": "fixture.pdf", "subject": nc.subject}])
+        self.assertEqual(logged, [{"archivoId": 1, "protocolVersion": 1, "subject": nc.subject}])
 
     async def test_error_result_only_replies_without_classified_event(self):
         _, nc, _, _ = await self.run_worker({}, {"ok": False, "error": "mock failure"})
         self.assertEqual(nc.publish.await_count, 1)
         self.assertEqual(nc.publish.call_args.args[0], "_INBOX.fixture")
 
+    async def test_t14_strict_rejects_legacy_without_implicit_nas_authorization(self):
+        _, nc, _, process = await self.run_worker({"OCR_SOURCE_MODE": "strict", "OCR_SOURCE_SPOOL_ROOT": "/synthetic/private"})
+        process.assert_not_awaited()
+        self.assertEqual(nc.publish.await_count, 1)
+        self.assertEqual(json.loads(nc.publish.call_args.args[1])["error"], "OCR_NEEDS_REAUTHORIZATION")
+
+    async def test_t14_dual_preserves_legacy_during_explicit_transition(self):
+        _, _, _, process = await self.run_worker({"OCR_SOURCE_MODE": "dual", "OCR_SOURCE_SPOOL_ROOT": "/synthetic/private"})
+        self.assertEqual(process.await_count, 1)
+
     async def test_logging_does_not_print_signed_urls(self):
         _, _, console, _ = await self.run_worker({}, storage_key="https://example.invalid/file?signature=secret")
         self.assertNotIn("signature", str(console.log.call_args_list))
-        self.assertIn("[URL omitida]", str(console.log.call_args_list))
+        self.assertNotIn("storage_key", str(console.log.call_args_list))
 
 
 if __name__ == "__main__":
