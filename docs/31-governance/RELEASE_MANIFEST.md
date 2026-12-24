@@ -5138,3 +5138,16 @@ No utilizar latest como identidad de despliegue.
 - Migraciones y DELETE adicional: no autorizados.
 - CODEX=PAUSED; NEW_GATES=0.
 - ONE_INTEGRATED_RELEASE=PRESERVED.
+
+
+## Adenda rectora postdeploy — 24/12/2026 — E38-E
+
+ACTION=BBTI_G4_INSTITUTIONAL_FINAL_CLOSURE_R1. NORMAL/R1; ONE_INTEGRATED_RELEASE. Esta adenda supera estados predeploy incompatibles; preserva antecedentes.
+
+SOURCE funcional 5288bf91859551633b40df6d5e1915b50df8a68f; SOURCE predeploy documental 5385f27d41b835b5f1f64ff4ae149ae2f1b2f1e6; Enterprise constructor 2670699ccdb17a50932558fe7a675b5a5c6f9203; Enterprise documental y checkout EC2 al despliegue c7192d5d3ae6041b8a31be6012b76d78b0fe54b5. GHCR 51505608838, 4/4 linux/amd64: conservar los digests completos de la adenda inmediatamente anterior. Release EC2 `/home/ubuntu/releases/documental-platform-bbti/integrated-51505608838-2670699c-r1`. Despliegue E29–E33 y salud PASS según retornos PO; cuatro aplicaciones recreadas con imágenes congeladas, NATS/Traefik preservados. Worker systemd ocho rutas verificadas, DUAL activo, un subscriber OCR; backend V2 OFF. No equiparar instalación con activación V2. SQL0037 previamente aplicado, ledger25/25 reportado; sin nueva migración para este release.
+
+Aceptación PO 24/12 E38-D: Compras, Almacén, Finanzas y Contabilidad PASS funcional 4/4; observaciones técnicas preservadas. E35 testigos OC003120/003012, grupo154, archivos526–532, Factura y Guía V2; asociación accidental de Guía/NI a otra OC observada por PO, sin reparación autorizada. Finanzas OP177 grupo155, documento536, TEMP373, Factura537 archivo533, F053-229548, emisión 15/04/2026, PEN77.57: OCR DONE con revisión manual del importe, PROMOTED, REGULARIZADO, bandeja confirmada. No acredita pago nuevo ni NAS/DELETE físico del archivo533. Recursos gráficos desplegados; aceptación visual pendiente.
+
+E36/E37: cinco maestros protegidos, dos Facturas con DELETE acreditado según retorno; origen técnico residual y acoplamiento de limpieza a DELETE semántico investigados. No autorizar limpieza adicional. HOLD DELETE maestros OC_OS/RECEPCIONES; origen técnico NOT_AUTHORIZED; conservar política PROD vigente sin ampliar alcance, DEV DELETE OFF. OCR V2 HOLD; Gateway55s vs presupuesto interno330s ; observación DEV OP284 del 22/12: obligación PEN400 frente a Factura registrada manualmente por PEN4000, grupo347 REGULARIZADO. Discrepancia de negocio preservada, no defecto demostrado ni reparación autorizada; antecedente LEGADO_INTEGRAL_CONOCIMIENTO_MSE34A_MSE35A_BBTI_2026-12-23_R2_FINAL.md. Regularización automática, vista, independencia de maestros y aislamiento de recuperación pertenecen al siguiente requerimiento; motor diario existente no acredita cron instalado. No afirmar independencia física integral ni recuperación NAS probada.
+
+G4 documental en curso: publicar delta SOURCE, adaptar Enterprise, sincronizar EC2 docs-only sin Docker pull/build/recreate, comparar runtime y configuración, actualizar R3 y apoyo, revisión MSE Actual y recibo Bibliotecario A. Identidades finales de commits documentales se registran en recibos posteriores, sin autorreferencia. R4=NO; NEW_GATES=0; CODEX=PAUSED.

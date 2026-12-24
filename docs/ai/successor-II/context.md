@@ -457,3 +457,9 @@ OCR validation
 Revisión Contable
 Expediente 360
 ```
+
+
+## Adenda rectora postdeploy — 24/12/2026 — E38-E
+
+Continuidad 24/12: MVP productivo cuatro módulos PASS_PO; G4 documental en curso. Preservar release integrado, OCR DUAL/V2 OFF, DELETE maestros HOLD, origen técnico no autorizado. E36/E37 siguiente requerimiento independiente; no repetir G2/D24/MVP ni crear gates. R3 incremental, revisión MSE Actual y recibo Bibliotecario A pendientes.
+Consultar `docs/31-governance/RELEASE_MANIFEST.md`, adenda postdeploy del 24/12/2026, como fuente única de identidades. Esta actualización no autoriza ejecución ni cambios runtime.

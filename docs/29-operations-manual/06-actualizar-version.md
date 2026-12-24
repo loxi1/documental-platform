@@ -141,3 +141,9 @@ La referencia `docker-compose.ec2.yml` queda como
 específica de su utilización.
 
 Los valores históricos no acreditados deben permanecer `UNKNOWN`.
+
+
+## Adenda rectora postdeploy — 24/12/2026 — E38-E
+
+Cierre de release 51505608838 exclusivamente documental: SOURCE → Enterprise (historias propias) → EC2 fast-forward autorizado, comparar IDs de contenedores/imágenes y huellas privadas de configuración antes/después. Sin Docker pull, build, recreate ni SQL; la sincronización Git documental fast-forward se mantiene bajo autorización institucional. R3 incremental y recibo Bibliotecario obligatorios.
+Consultar `docs/31-governance/RELEASE_MANIFEST.md`, adenda postdeploy del 24/12/2026, como fuente única de identidades. Esta actualización no autoriza ejecución ni cambios runtime.

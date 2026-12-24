@@ -99,3 +99,9 @@ Se conservan ceros y validación estricta de segmentos; no inventar variantes ni
 Periodo ya vigente: OC/OS por emisión propia; factura OC/OS por factura; Guía/NI/sustento OC/OS por factura vinculada; OP y asociados por emisión OP; versiones conservan periodo original. No rediseñar el resolutor.
 
 Confirmación → reserva/asociación durable → postcommit → copia R2 a staging NAS → publicación sin reemplazo → verificación de identidad/tamaño/SHA256 → disponibilidad NAS y auditoría → selección de proveedor del visor. Lease/CAS no cancela operaciones externas enviadas; preservar exclusión física, reserva permanente y reconciliación. Regularización ordinaria/manual/diaria reutiliza el mismo servicio; no crear otro scheduler. TEMP, OCR persistido, borrador y confirmación mantienen su contrato; recuperar no relanza OCR.
+
+
+## Adenda rectora postdeploy — 24/12/2026 — E38-E
+
+PERFORMANCE y correcciones N:M integradas en producción. Obligaciones P3/P4/P5 durables antes del despacho postcommit; conservar identidad, exclusión y CAS. R2 transitorio, NAS definitivo; distribución desde maestro NAS exacto, sin mover maestro ni copiar desde periodo anterior. No generalizar independencia de maestros: DELETE de maestros HOLD. Recuperación diaria existente en código, cron y vista pendientes; nuevo requerimiento separado.
+Consultar `docs/31-governance/RELEASE_MANIFEST.md`, adenda postdeploy del 24/12/2026, como fuente única de identidades. Esta actualización no autoriza ejecución ni cambios runtime.

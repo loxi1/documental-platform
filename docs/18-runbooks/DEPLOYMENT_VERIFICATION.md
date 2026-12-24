@@ -50,3 +50,9 @@ Estas evidencias no son ejecución productiva de #28 ni aceptación universal de
 - [ ] PO acepta release exacto con fecha, alcance/contexto saneado; guardar evidencia y checksums.
 
 PASS solo para alcance acreditado. FAIL ante regresión demostrada. BLOCKED ante identidad/configuración/backup faltantes. STOP y rollback aprobado ante errores de identidad, contexto o persistencia. No autoriza despliegue este checklist.
+
+
+## Adenda rectora postdeploy — 24/12/2026 — E38-E
+
+Release 51505608838: E32 despliegue4/4 PASS, E33 salud PASS, E34/E35 smoke y MVP, E38-D aceptación PO cuatro módulos PASS. Finanzas regularización OP177 PASS; pago nuevo y custodia física archivo533 no acreditados. Observaciones técnicas y aceptación visual pendiente se conservan. No convertir checklist histórico en ejecución pendiente.
+Consultar `docs/31-governance/RELEASE_MANIFEST.md`, adenda postdeploy del 24/12/2026, como fuente única de identidades. Esta actualización no autoriza ejecución ni cambios runtime.

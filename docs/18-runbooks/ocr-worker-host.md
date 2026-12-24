@@ -56,3 +56,9 @@ V2 cierra la sesión de bytes después del hash/tamaño del spool worker y **ant
 El preflight worker bloquea inicio/uso ante `ocr-attempt-*` residuales no registrados como activos en su instancia. No sigue symlinks, no inspecciona directorios ajenos y no adopta/elimina restos. Para housekeeping futuro: comprobar raíz/entorno/UID/modo, propietario e identidad/quiescencia del intento; conservar evidencia y requerir autorización operativa antes de retirar sólo lo acreditado. Si el estado es incierto, detener; no utilizar una limpieza masiva. Ningún reinicio o housekeeping fue ejecutado por estas correcciones SOURCE.
 
 Observación pendiente de adjudicación: Gateway mantiene55s en tmpRequest. Los330s V2 cubren backend/worker, no garantizan espera HTTP TEMP completa. No modificar ese límite ni activar el flujo como compatible end-to-end por esta actuación SOURCE. La frontera está expresamente fuera de las correcciones autorizadas.
+
+
+## Adenda rectora postdeploy — 24/12/2026 — E38-E
+
+Instalación coordinada DUAL acreditada por retornos E31–E33; unidad activa y subscriber único. V2 OFF. No repetir instalación, reinicio ni housekeeping para cierre documental.
+Consultar `docs/31-governance/RELEASE_MANIFEST.md`, adenda postdeploy del 24/12/2026, como fuente única de identidades. Esta actualización no autoriza ejecución ni cambios runtime.

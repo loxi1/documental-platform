@@ -79,3 +79,9 @@ Fuente: paquete MSII `PAQUETE_CODEX_R2_DOCUMENTACION_INVENTARIO_2026-10-23.md` y
 Commit Enterprise R2: `e1f099faeb4dfdc9f2b49b9984fe211935875ff3`. Ver [manifest vigente](../31-governance/RELEASE_MANIFEST.md), [deploy](../18-runbooks/DEPLOYMENT_RUNBOOK.md) y [rollback](../18-runbooks/ROLLBACK_RUNBOOK.md).
 
 Los únicos servicios de aplicación recreados en R2 fueron api-gateway, ms-auth, ms-documentos y web-admin. NATS/Traefik permanecen en Docker; OCR en documental-ocr-worker.service, fuera de la recreación de aplicaciones.
+
+
+## Adenda rectora postdeploy — 24/12/2026 — E38-E
+
+Worker host DUAL instalado coordinadamente con release 51505608838; ocho rutas verificadas según retorno, unidad documental-ocr-worker.service activa, un subscriber OCR. Backend V2 OFF; strict no autorizado. Sin SMB ni credenciales NAS en Python.
+Consultar `docs/31-governance/RELEASE_MANIFEST.md`, adenda postdeploy del 24/12/2026, como fuente única de identidades. Esta actualización no autoriza ejecución ni cambios runtime.

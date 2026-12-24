@@ -2363,3 +2363,9 @@ Una sincronización exclusivamente documental no reconstruye ni descarga imágen
 R3 sigue siendo la única colección institucional, sin R4. Su actualización externa es posterior y no forma parte de este commit: revisar los diez manuales, modificar sólo los afectados, identificar los preservados (08 salvo nueva custodia material), conservar historial y apoyo, preparar inventario, delta por manual, SHA256SUMS10/10, manifest de integridad, evidencias de publicación/sincronización y legado autónomo para MSE3.0/MSE Actual/sucesores. Crear ZIP, copiar o instalar manuales no acredita recepción/indexación Bibliotecario ni cierre institucional. R3_FINAL_UPDATE=PENDING_POST_RELEASE; LIBRARIAN_RECEIPT=PENDING_POST_RELEASE.
 
 Esta actuación autoriza únicamente integración local SOURCE: sin push, Enterprise, GHCR, EC2, producción, SQL, storage físico, DELETE, smoke ni nuevos gates.
+
+
+## Adenda rectora postdeploy — 24/12/2026 — E38-E
+
+Inventario E38-A/B/C: main SOURCE limpio, tracking local origin/main coincidente con 5385f27d41b835b5f1f64ff4ae149ae2f1b2f1e6; rama fix/ocr-effective-custody-gap01-gap02-r1 integrada en 5288bf91859551633b40df6d5e1915b50df8a68f; feat/documental-performance-r1 en 2e4457a97e7f1dfa212b0cd0d542e85e97aeffcc. Enterprise main limpio c7192d5d3ae6041b8a31be6012b76d78b0fe54b5, constructor 2670699ccdb17a50932558fe7a675b5a5c6f9203. Tracking local no equivale a consulta remota nueva. Stashes SOURCE preservados ca0cb20161e6896ae941cc1c78e262cdedf86e71 y 7394d66a5aafc3a1c7fd19fbc6b11392f536a412. Inventarios completos de refs/worktrees en expediente E38-B; preservar ramas, tags, worktrees y stashes, sin limpieza. GHCR y EC2 ejecutados, aceptación PO 4/4 PASS; cierre documental pendiente. No inventar SHA del commit que contiene esta adenda.
+Consultar `docs/31-governance/RELEASE_MANIFEST.md`, adenda postdeploy del 24/12/2026, como fuente única de identidades. Esta actualización no autoriza ejecución ni cambios runtime.

@@ -182,3 +182,9 @@ Esta adenda, preparada para revisión MSE3.4, complementa los estados histórico
 SQL0030–0036 fueron ejecutadas mediante runner institucional desde Enterprise local el11/12, target0036, exit0; postcheck ledger24 y siete checksums coincidentes. El anterior estado PREPARED_NOT_EXECUTED es evidenciaG3 histórica. No reaplicar ni editar SQL/manifest ya aplicados. Nombres, SHA completos, backup y recibos están en el [manifiesto](../31-governance/RELEASE_MANIFEST.md).
 
 BackupPG18 pre0030 con lectura completa y catálogo146/146PASS no acredita restorePROD ni cubre escrituras posteriores. La recuperación correctiva requiere autorización y evidencia actual; no usar el runner ni modificar ledger por una consolidación documental. Conserva máximocuatro gates, sin nuevosLAB ni migraciones por defecto.
+
+
+## Adenda rectora postdeploy — 24/12/2026 — E38-E
+
+SQL0037 PROD previamente aplicado mediante runner institucional Enterprise local, ledger25/25 reportado. SHA256 51a54274d5a7f5327e9108de22038fc5089f552d1d72dcf8ab5aef93e486885b. Árbol SQL sin cambios para release 51505608838; no reaplicar ni modificar ledger.
+Consultar `docs/31-governance/RELEASE_MANIFEST.md`, adenda postdeploy del 24/12/2026, como fuente única de identidades. Esta actualización no autoriza ejecución ni cambios runtime.
