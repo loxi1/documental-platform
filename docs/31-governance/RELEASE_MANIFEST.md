@@ -5036,3 +5036,105 @@ bash /home/loxi1/bbti-evidence/performance-critical-path-effective-delta-review-
 Ese launcher valida Source83, build congelado, dependencias, configuración, propiedad de procesos, worker/R24 y DELETE OFF. Si T2 ya está READY no duplica ni reinicia. Si falta una dependencia o cambió la identidad, se detiene; no adopta otro runtime. La rama de arranque conserva el mecanismo foreground/execve institucional. SHA del launcher5968f536012a9b470de54f8c7c1d77282d2b9134fc82112c5d7d133b778fac31, helperc13abc73d8cc01d3ab38beb934046ad825c6bc694efd2847f2313fcffda7769d. No se hizo otro reinicio para su comprobación. Artefactos funcionales y botones PO permanecen intactos.
 
 **Cierre del alcance DEV:** aceptación técnica y PO PASS, DELETE finalOFF, CSV OFF, habilitación permanente NO AUTORIZADA. Listo para revisión de integración MSE Actual; promoción productiva requiere autorización separada y una release integrada que incluya todo el delta acumulado Source/worker. Observación PO OP284400/4000 y límite externo Gateway55s frente presupuesto internoTEMP330s se conservan, no se adjudican ni corrigen aquí. No afirmar instalación R3 o recepción Bibliotecario: se entrega delta y legado, no esos actos. Recibo definitivo RETURN_RECEIPT.txt, identidad documental separada y SHA256SUMS en el expediente citado.
+
+
+---
+
+## 2026-12-23 — Publicación integrada GHCR y continuidad predeploy
+
+ACTION=BBTI_GHCR_INTEGRATED_FREEZE_51505608838_R1
+Repository=SOURCE
+
+Adenda incremental. Preserva el historial institucional.
+No acredita despliegue ni autoriza intervención productiva.
+
+### Identidades acreditadas
+
+- SOURCE funcional publicado: `5288bf91859551633b40df6d5e1915b50df8a68f`.
+- Enterprise constructor: `2670699ccdb17a50932558fe7a675b5a5c6f9203`.
+- Identidad funcional validada: `f314f23d9d10515ffdaf56ff074d0ba131772354d5b592fd4ed3d6a88e27fc16`.
+- Equivalencia funcional SOURCE/Enterprise: 83/83 PASS.
+- Matriz de promoción reconciliada: 91/91 PASS.
+- Workflow: `.github/workflows/build-images.yml`.
+- Build Docker Images #47.
+- Run GHCR: `51505608838`.
+- Rama main; workflow_dispatch; components=all.
+- Resultado SUCCESS; duración 4m17s; cuatro imágenes.
+- Job ID y attempt: no recuperados; no inferidos.
+- Método institucional: interfaz web; gh CLI excluido.
+- Congelación UTC: `2026-12-24T04:12:10.790259+00:00`.
+- Índices OCI y manifests ejecutables: 4/4 PASS.
+- Checksums del expediente GHCR: 13/13 PASS.
+
+[Run acreditado](https://github.com/BBTI-SAC/documental-platform-bbti-prod/actions/runs/51505608838).
+
+### Imágenes inmutables
+
+Plataforma ejecutable: linux/amd64.
+No utilizar latest como identidad de despliegue.
+
+#### api-gateway
+
+- Tag constructor: `ghcr.io/bbti-sac/documental-platform-bbti-prod/api-gateway:2670699ccdb17a50932558fe7a675b5a5c6f9203`.
+- Índice OCI: `sha256:fe391d094496cee41572af779ea8725a7224cd2efd6bd144a01ee02e0cc5264d`.
+- Manifest ejecutable: `sha256:a606e3fd56c572ab6c1fae81f9114a32eec5173fcb3ace21e95c658805d74bc6`.
+- Config digest: `sha256:eb650cb073dbe6be2e6bcadf6b153baed632cc327daae044cec008e95666de6a`.
+- Referencia inmutable: `ghcr.io/bbti-sac/documental-platform-bbti-prod/api-gateway@sha256:a606e3fd56c572ab6c1fae81f9114a32eec5173fcb3ace21e95c658805d74bc6`.
+
+#### ms-auth
+
+- Tag constructor: `ghcr.io/bbti-sac/documental-platform-bbti-prod/ms-auth:2670699ccdb17a50932558fe7a675b5a5c6f9203`.
+- Índice OCI: `sha256:40af382e3cf28bcbe6d7d74f837462058b3955d6c7a02b21c85344ae3fbdaaee`.
+- Manifest ejecutable: `sha256:90d05300f526ec78932214ac4a5cb29b1354d03f5770a884ed3b99d72f23be9f`.
+- Config digest: `sha256:385f1861a03c2b1dec39164c1974508a942ccd6e3bcee6e7a56247dcfd1047d7`.
+- Referencia inmutable: `ghcr.io/bbti-sac/documental-platform-bbti-prod/ms-auth@sha256:90d05300f526ec78932214ac4a5cb29b1354d03f5770a884ed3b99d72f23be9f`.
+
+#### ms-documentos
+
+- Tag constructor: `ghcr.io/bbti-sac/documental-platform-bbti-prod/ms-documentos:2670699ccdb17a50932558fe7a675b5a5c6f9203`.
+- Índice OCI: `sha256:5a90db0d28d526409158331ac435836e4401567e8c8374c137fcf3f28a26ec6e`.
+- Manifest ejecutable: `sha256:c2cf309cccc2c7cb943a3bc203ea9657a61829386259a4e4c5fc16f4f521badf`.
+- Config digest: `sha256:44159ac17a3132f77586b90952aca5e7acd069051c84127b9878894e47392cba`.
+- Referencia inmutable: `ghcr.io/bbti-sac/documental-platform-bbti-prod/ms-documentos@sha256:c2cf309cccc2c7cb943a3bc203ea9657a61829386259a4e4c5fc16f4f521badf`.
+
+#### web-admin
+
+- Tag constructor: `ghcr.io/bbti-sac/documental-platform-bbti-prod/web-admin:2670699ccdb17a50932558fe7a675b5a5c6f9203`.
+- Índice OCI: `sha256:4466c04fcef833b90999560a72c72214c8824a845f9bed7324fd2fc5d6fbddfc`.
+- Manifest ejecutable: `sha256:dc540279c0d3221bef1dacb61d858031cee941996522866519be39dbbb866d88`.
+- Config digest: `sha256:e008dd0a6ea34480158a91e4070ea9e976d026245f424336a4888934c7de2b5e`.
+- Referencia inmutable: `ghcr.io/bbti-sac/documental-platform-bbti-prod/web-admin@sha256:dc540279c0d3221bef1dacb61d858031cee941996522866519be39dbbb866d88`.
+
+### Continuidad productiva
+
+- Baseline funcional productivo anterior: `e8fd19d3f0bbbb755dad5b2e47e281e7fc74675e`.
+- Constructor productivo anterior: `b8bc77df15c621ca4c93eaa967ee9b0f6c99bc0f`.
+- GHCR anterior: run 49619614078.
+- Preservar el delta acumulado; no asumir PERFORMANCE ya desplegado.
+- PERFORMANCE DEV y DELETE físico focal DEV: CLOSED_PASS.
+- Instalación coordinada del worker OCR host: requerida.
+- Delta worker: ocho rutas; requirements.txt sin cambios.
+- Preservar unidad systemd, venv, configuración, jobs y spools.
+- Transición prevista: worker dual primero, backend V2 después; strict sólo tras drenaje y aceptación.
+- Activación V2 productiva no autorizada.
+- Preservar políticas DELETE productivas existentes y HOLD de maestros.
+- Migraciones nuevas requeridas: NO; árbol SQL sin cambios.
+- No ejecutar nuevamente migraciones históricas.
+- Rollback compatible con custodia NAS; no retorno ciego a R2.
+- Observaciones preservadas: Gateway 55s/TEMP 330s; OP284 400/4000.
+
+### Evidencia y límites
+
+- Expediente local: `/home/loxi1/bbti-evidence/performance-critical-path-effective-delta-review-r1/implementation-dev-r1-20261216/t2-prebuilt-candidate-resume-r1-20261221T205629Z/auth-gateway-lab3005-resume-r2-20261222T142947Z/mvp-effective/accumulated-closure-r1-20261223/focal-resolution-r1/final-runtime-performance-closure-r1/integrated-final-candidate-closure-r1/versioning-identity-functional-closure-r1/final-single-witness/delete-physical-acceptance-r1/source-enterprise-integration-r1/ghcr-freeze-51505608838`.
+- Recibo: `GHCR_INTEGRATED_FREEZE_R1.json`.
+- Inventario: `SHA256SUMS`.
+- Procedimiento coordinado: `GHCR_WORKER_EC2_PREPARATION.md`.
+- Delta OCR: `OCR_WORKER_DELTA.json`.
+- Revisión institucional: `INSTITUTIONAL_REVIEW_AND_EXECUTION_BOUNDARY.md`.
+- SOURCE y Enterprise: publicados antes de esta adenda.
+- Publicación documental de esta adenda: pendiente de ejecución.
+- EC2: no ejecutado ni autorizado.
+- Instalación OCR host: no ejecutada ni autorizada.
+- Migraciones y DELETE adicional: no autorizados.
+- CODEX=PAUSED; NEW_GATES=0.
+- ONE_INTEGRATED_RELEASE=PRESERVED.
